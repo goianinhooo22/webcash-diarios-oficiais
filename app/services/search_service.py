@@ -74,39 +74,31 @@ class SearchService:
     def _extract_names(self, payload: Any) -> list[str]:
         if payload is None:
             return []
-
         if isinstance(payload, dict):
             if payload.get("persons"):
                 return [self._extract_name(person) for person in payload["persons"]]
             if payload.get("names"):
                 return [str(name) for name in payload["names"]]
             return []
-
         if hasattr(payload, "model_dump"):
             return self._extract_names(payload.model_dump())
-
         persons = getattr(payload, "persons", None)
         if persons:
             return [self._extract_name(person) for person in persons]
-
         names = getattr(payload, "names", None)
         if names:
             return [str(name) for name in names]
-
         return []
 
     def _extract_sources(self, payload: Any) -> list[str]:
         if payload is None:
             return get_enabled_adapter_codes()
-
         if isinstance(payload, dict):
             if payload.get("sources"):
                 return [str(source) for source in payload["sources"]]
             return get_enabled_adapter_codes()
-
         if hasattr(payload, "model_dump"):
             return self._extract_sources(payload.model_dump())
-
         sources = getattr(payload, "sources", None)
         if sources:
             return [str(source) for source in sources]
@@ -120,14 +112,7 @@ class SearchService:
             return str(person.get("name") or "")
         return str(getattr(person, "name", None) or "")
 
-    def _execute_search(
-        self,
-        search: Any,
-        names: list[str],
-        sources: list[str],
-        start_date: datetime,
-        end_date: datetime,
-    ) -> None:
+    def _execute_search(self, search: Any, names: list[str], sources: list[str], start_date: datetime, end_date: datetime) -> None:
         total_tasks = max(1, len(names) * len(sources))
         processed_tasks = 0
         total_results = 0
@@ -146,17 +131,15 @@ class SearchService:
                         start_date.strftime("%d/%m/%Y"),
                         end_date.strftime("%d/%m/%Y"),
                     )
-
                     for raw_result in raw_results:
                         try:
-                            saved_count = self._process_candidate(
+                            total_results += self._process_candidate(
                                 search_id=search.id,
                                 person_name=name,
                                 source_code=source_code,
                                 adapter=adapter,
                                 raw_result=raw_result,
                             )
-                            total_results += saved_count
                         except (SourceStructureChangedError, ValueError, OSError):
                             task_failed = True
                         except Exception:
@@ -170,21 +153,14 @@ class SearchService:
                     successful_tasks += 1
 
                 processed_tasks += 1
-                progress = int((processed_tasks / total_tasks) * 100)
                 self._repository.update_search(
                     search.id,
                     status="RUNNING",
                     total_results=total_results,
-                    progress_percentage=progress,
+                    progress_percentage=int((processed_tasks / total_tasks) * 100),
                 )
 
-        if failed_tasks == 0:
-            final_status = "COMPLETED"
-        elif successful_tasks == 0:
-            final_status = "FAILED"
-        else:
-            final_status = "PARTIAL"
-
+        final_status = "COMPLETED" if failed_tasks == 0 else "FAILED" if successful_tasks == 0 else "PARTIAL"
         self._repository.update_search(
             search.id,
             status=final_status,
@@ -202,14 +178,14 @@ class SearchService:
         raw_result: dict[str, object],
     ) -> int:
         metadata = adapter.normalize_metadata(raw_result)
-        edition_id = metadata.get("edition_id")
-        if not edition_id:
+        external_edition_id = metadata.get("edition_id")
+        if not external_edition_id:
             raise SourceStructureChangedError("Resultado sem identificador de edição")
 
         self._repository.ensure_source(adapter.get_source_info())
-        self._repository.ensure_edition(source_code, metadata)
+        edition = self._repository.ensure_edition(source_code, metadata)
 
-        pdf_bytes = adapter.download_edition(str(edition_id))
+        pdf_bytes = adapter.download_edition(str(external_edition_id))
         pages = self._pdf_parser.extract_pages(pdf_bytes)
         if not any(str(page.get("text") or "").strip() for page in pages):
             raise ValueError("OCR_REQUIRED")
@@ -224,12 +200,7 @@ class SearchService:
             if not excerpt:
                 continue
 
-            match_type, similarity = self._name_matching.match(person_name, person_name)
-            if match_type == "NO_MATCH":
-                continue
-
             category, act_effect = self._classification.classify_with_effect(excerpt)
-            publication_date = metadata.get("publication_date")
             result = self._repository.save_result(
                 search_id=search_id,
                 person_name=person_name,
@@ -237,15 +208,15 @@ class SearchService:
                 original_name=person_name,
                 found_name=person_name,
                 normalized_found_name=normalized_person,
-                match_type="NORMALIZED" if match_type == "EXACT" else match_type,
-                similarity=similarity,
+                match_type="NORMALIZED",
+                similarity=1.0,
                 category=category,
                 act_effect=act_effect,
-                publication_date=publication_date,
+                publication_date=metadata.get("publication_date"),
                 page=str(page.get("page") or ""),
                 excerpt=excerpt,
                 original_url=str(metadata.get("original_url") or ""),
-                edition_id=str(edition_id),
+                edition_id=edition.id,
                 publication_id=None,
             )
             self._repository.save_evidence(
@@ -266,7 +237,6 @@ class SearchService:
         lines = [" ".join(line.split()) for line in page_text.splitlines() if line.strip()]
         if not lines:
             return None
-
         for index in range(len(lines)):
             start = max(0, index - 2)
             end = min(len(lines), index + 4)
