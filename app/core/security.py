@@ -6,6 +6,7 @@ ALLOWED_HOSTS = {
     "www.palmas.to.gov.br",
     "diariooficial.to.gov.br",
     "doe.to.gov.br",
+    "diariooficial.araguaina.to.gov.br",
 }
 
 
