@@ -1,4 +1,27 @@
+from __future__ import annotations
+
+import re
+
 from app.utils.text_normalization import normalize_text
+
+
+_SPACED_WORD_RE = re.compile(r"(?<![A-Z0-9])(?:[A-Z]\s+){3,}[A-Z](?![A-Z0-9])")
+
+
+def _normalize_for_classification(text: str) -> str:
+    """Normaliza texto e recompõe palavras diagramadas com letras espaçadas.
+
+    Alguns Diários Oficiais publicam o verbo principal do ato como
+    ``E X O N E R A R`` ou ``A P O S E N T A R``. A extração do PDF preserva
+    esses espaços, então o classificador precisa reconstruir apenas sequências
+    longas de letras isoladas. A normalização de nomes não é alterada.
+    """
+    normalized = normalize_text(text)
+
+    def collapse(match: re.Match[str]) -> str:
+        return re.sub(r"\s+", "", match.group(0))
+
+    return _SPACED_WORD_RE.sub(collapse, normalized)
 
 
 class ClassificationService:
@@ -17,7 +40,7 @@ class ClassificationService:
     )
 
     def classify(self, text: str) -> str:
-        normalized = normalize_text(text)
+        normalized = _normalize_for_classification(text)
 
         if any(term in normalized for term in ["EXONERACAO", "EXONERAR", "EXONERADO", "EXONERADA"]):
             return "EXONERATION"
@@ -93,7 +116,7 @@ class ClassificationService:
 
     def classify_with_effect(self, text: str) -> tuple[str, str]:
         category = self.classify(text)
-        normalized = normalize_text(text)
+        normalized = _normalize_for_classification(text)
 
         if any(term in normalized for term in ["REVOGADA", "REVOGADO"]):
             return category, "REVOKED"
