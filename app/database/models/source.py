@@ -15,8 +15,9 @@ class Source(Base):
     entity_type = Column(String, nullable=False)
     official_url = Column(String, nullable=False)
     adapter_name = Column(String, nullable=False)
-    active = Column(Boolean, default=True)
-    status = Column(String, default="ACTIVE")
+    active = Column(Boolean, default=True, nullable=False)
+    status = Column(String, default="ACTIVE", nullable=False)
     last_checked_at = Column(DateTime, nullable=True)
 
     editions = relationship("Edition", back_populates="source")
+    search_sources = relationship("SearchSource", back_populates="source")
