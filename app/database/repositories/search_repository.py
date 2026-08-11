@@ -14,6 +14,7 @@ from app.database.models.search_source import SearchSource
 from app.database.models.source import Source
 from app.database.session import SessionLocal
 from app.utils.names import normalize_name
+from app.utils.text_normalization import normalize_text
 
 
 class SearchRepository:
@@ -72,6 +73,36 @@ class SearchRepository:
         self._session.flush()
         return edition
 
+    def ensure_publication(
+        self,
+        *,
+        edition_id: str,
+        page: str,
+        excerpt: str,
+        original_url: str,
+        category: str,
+    ) -> Publication:
+        page_number = int(page) if str(page).isdigit() else None
+        stable_key = f"{edition_id}:{page}:{normalize_text(excerpt)[:120]}"
+        publication_id = f"publication-{uuid4().hex}" if not stable_key else f"publication-{abs(hash(stable_key))}"
+        publication = self._session.get(Publication, publication_id)
+        if publication is None:
+            publication = Publication(
+                id=publication_id,
+                edition_id=edition_id,
+                agency=None,
+                title=None,
+                publication_type=category,
+                page_start=page_number,
+                page_end=page_number,
+                raw_text=excerpt,
+                normalized_text=normalize_text(excerpt),
+                original_url=original_url,
+            )
+            self._session.add(publication)
+            self._session.flush()
+        return publication
+
     def create_search(self, names: list[str], start_date: datetime, end_date: datetime, source_codes: list[str]) -> Search:
         search_id = f"search-{uuid4().hex}"
         search = Search(
@@ -123,6 +154,14 @@ class SearchRepository:
             self._session.query(SearchSource)
             .filter(SearchSource.search_id == search_id)
             .order_by(SearchSource.source_id.asc())
+            .all()
+        )
+
+    def list_search_people(self, search_id: str) -> list[SearchPerson]:
+        return (
+            self._session.query(SearchPerson)
+            .filter(SearchPerson.search_id == search_id)
+            .order_by(SearchPerson.id.asc())
             .all()
         )
 
