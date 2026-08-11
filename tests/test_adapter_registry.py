@@ -7,13 +7,15 @@ from app.adapters.registry import (
 )
 
 
-def test_registered_scopes_include_palmas_and_tocantins_scopes() -> None:
+def test_registered_scopes_include_palmas_tocantins_and_araguaina_scopes() -> None:
     codes = set(get_registered_scope_codes())
 
     assert "PALMAS_PREF" in codes
     assert "PALMAS_PREV" in codes
     assert "TOCANTINS_SECAD" in codes
     assert "TOCANTINS_IGEPREV" in codes
+    assert "ARAGUAINA_PREF" in codes
+    assert "ARAGUAINA_PREV" in codes
 
 
 def test_palmas_scopes_share_same_physical_diary() -> None:
@@ -36,14 +38,27 @@ def test_tocantins_scopes_share_same_physical_doe() -> None:
     assert igeprev["physical_source_id"] == "TOCANTINS_DOE"
 
 
+def test_araguaina_scopes_share_same_physical_diary() -> None:
+    assert get_physical_source_id("ARAGUAINA_PREF") == "ARAGUAINA_DIARIO"
+    assert get_physical_source_id("ARAGUAINA_PREV") == "ARAGUAINA_DIARIO"
+
+    pref = get_scope_info("ARAGUAINA_PREF")
+    prev = get_scope_info("ARAGUAINA_PREV")
+    assert pref["physical_source_id"] == "ARAGUAINA_DIARIO"
+    assert prev["physical_source_id"] == "ARAGUAINA_DIARIO"
+
+
 def test_get_adapter_returns_correct_physical_diary_adapter() -> None:
     palmas_adapter = get_adapter("PALMAS_PREF")
     tocantins_adapter = get_adapter("TOCANTINS_SECAD")
+    araguaina_adapter = get_adapter("ARAGUAINA_PREF")
 
     assert palmas_adapter.get_source_info()["id"] == "PALMAS_DIARIO"
     assert palmas_adapter.get_source_info()["adapter_name"] == "PalmasAdapter"
     assert tocantins_adapter.get_source_info()["id"] == "TOCANTINS_DOE"
     assert tocantins_adapter.get_source_info()["adapter_name"] == "TocantinsDOEAdapter"
+    assert araguaina_adapter.get_source_info()["id"] == "ARAGUAINA_DIARIO"
+    assert araguaina_adapter.get_source_info()["adapter_name"] == "AraguainaDiarioAdapter"
 
 
 def test_scope_category_filter_separates_functional_and_previdenciary_events() -> None:
@@ -58,3 +73,9 @@ def test_scope_category_filter_separates_functional_and_previdenciary_events() -
     assert category_allowed_for_scope("TOCANTINS_IGEPREV", "RETIREMENT") is True
     assert category_allowed_for_scope("TOCANTINS_IGEPREV", "PENSION") is True
     assert category_allowed_for_scope("TOCANTINS_IGEPREV", "EXONERATION") is False
+
+    assert category_allowed_for_scope("ARAGUAINA_PREF", "EXONERATION") is True
+    assert category_allowed_for_scope("ARAGUAINA_PREF", "RETIREMENT") is False
+    assert category_allowed_for_scope("ARAGUAINA_PREV", "RETIREMENT") is True
+    assert category_allowed_for_scope("ARAGUAINA_PREV", "PENSION") is True
+    assert category_allowed_for_scope("ARAGUAINA_PREV", "EXONERATION") is False
