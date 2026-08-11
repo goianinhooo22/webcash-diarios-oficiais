@@ -1,0 +1,34 @@
+import pytest
+
+from app.core.security import validate_url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://diariooficial.palmas.to.gov.br/",
+        "https://www.palmas.to.gov.br/",
+        "https://diariooficial.to.gov.br/busca?por=texto",
+        "https://doe.to.gov.br/diario/5749/download",
+    ],
+)
+def test_validate_url_accepts_only_known_official_hosts(url: str) -> None:
+    assert validate_url(url) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/diario.pdf",
+        "https://diariooficial.to.gov.br.evil.example/arquivo.pdf",
+        "https://doe.to.gov.br.evil.example/diario/1/download",
+    ],
+)
+def test_validate_url_rejects_hosts_outside_allowlist(url: str) -> None:
+    with pytest.raises(ValueError, match="Host não permitido"):
+        validate_url(url)
+
+
+def test_validate_url_rejects_non_http_protocols() -> None:
+    with pytest.raises(ValueError, match="URL inválida"):
+        validate_url("file:///etc/passwd")
