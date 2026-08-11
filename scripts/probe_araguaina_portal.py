@@ -58,8 +58,8 @@ def _print_strings(label: str, source_url: str, text: str) -> list[str]:
         "publico",
         "api",
     )
-    strings = []
-    for candidate in re.findall(r"[\"']([^\"']{1,400})[\"']", text):
+    strings: list[str] = []
+    for candidate in re.findall(r"[\"']([^\"']{1,500})[\"']", text):
         compact = " ".join(unescape(candidate).split())
         lower = compact.lower()
         if any(keyword in lower for keyword in keywords):
@@ -72,13 +72,38 @@ def _print_strings(label: str, source_url: str, text: str) -> list[str]:
     return _unique(strings)
 
 
-def _discover_chunk_urls(index_url: str, index_text: str) -> list[str]:
+def _discover_chunk_urls(index_text: str) -> list[str]:
+    """Resolve imports do Vite a partir da raiz do site, não do arquivo /js/index.*.
+
+    O bundle contém strings como ``js/diario-XYZ.js``. Resolver isso contra
+    ``/js/index-XYZ.js`` criava incorretamente ``/js/js/...``.
+    """
     chunks: list[str] = []
     for match in re.findall(r"(?:\./)?(?:js|assets)/[A-Za-z0-9_.-]+\.js", index_text):
-        url = urljoin(index_url, match.removeprefix("./"))
+        relative = match.removeprefix("./")
+        url = urljoin(BASE_URL, relative)
         if _allowed_probe_host(url):
             chunks.append(url)
     return _unique(chunks)
+
+
+def _http_call_contexts(text: str) -> list[str]:
+    contexts: list[str] = []
+    patterns = (
+        r"\.(?:get|post|put|patch|delete)\s*\(",
+        r"(?:axios|api|http|client)\.(?:get|post|put|patch|delete)\s*\(",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            start = max(0, match.start() - 300)
+            end = min(len(text), match.start() + 900)
+            snippet = " ".join(unescape(text[start:end]).split())
+            if any(
+                term in snippet.lower()
+                for term in ("diario", "materia", "edicao", "arquivo", "pdf", "buscar", "data")
+            ):
+                contexts.append(snippet)
+    return _unique(contexts)
 
 
 def main() -> int:
@@ -122,7 +147,6 @@ def main() -> int:
     print("ENTRY_SCRIPTS_END")
 
     all_chunk_urls: list[str] = []
-    fetched_texts: dict[str, str] = {}
 
     for script_url in scripts[:20]:
         try:
@@ -130,8 +154,7 @@ def main() -> int:
         except Exception as exc:
             print(f"SCRIPT_ERROR: {script_url} :: {type(exc).__name__}: {exc}")
             continue
-        fetched_texts[script_url] = script_response.text
-        all_chunk_urls.extend(_discover_chunk_urls(script_url, script_response.text))
+        all_chunk_urls.extend(_discover_chunk_urls(script_response.text))
         _print_strings("ENTRY_HINTS", script_url, script_response.text)
 
     interesting_chunks = [
@@ -146,6 +169,8 @@ def main() -> int:
     print("DISCOVERED_CHUNKS_END")
 
     api_route_hints: list[str] = []
+    http_call_hints: list[str] = []
+
     for chunk_url in interesting_chunks[:20]:
         try:
             chunk_response = _fetch(chunk_url)
@@ -154,13 +179,12 @@ def main() -> int:
             continue
 
         text = chunk_response.text
-        fetched_texts[chunk_url] = text
+        print(f"CHUNK_FETCHED: {chunk_url} :: HTTP {chunk_response.status_code} :: BYTES {len(chunk_response.content)}")
         _print_strings("CHUNK_HINTS", chunk_url, text)
+        http_call_hints.extend(f"{chunk_url} :: {item}" for item in _http_call_contexts(text))
 
-        # Rotas relativas típicas do cliente HTTP. Não executamos nenhuma rota aqui;
-        # apenas mostramos o que o próprio bundle oficial contém.
         route_candidates = re.findall(
-            r"[\"']((?:/|publico/|diario[^\"']*/)[^\"']{0,180})[\"']",
+            r"[\"']((?:/|publico/|diario[^\"']*/)[^\"']{0,220})[\"']",
             text,
             flags=re.IGNORECASE,
         )
@@ -177,7 +201,13 @@ def main() -> int:
         print(route)
     print("API_ROUTE_HINTS_END")
 
-    # Confirma apenas conectividade da raiz da API; não presume contrato de busca.
+    print("HTTP_CALL_HINTS_BEGIN")
+    for item in _unique(http_call_hints)[:120]:
+        print(item)
+    print("HTTP_CALL_HINTS_END")
+
+    # A raiz retornar 500 não significa indisponibilidade: muitas APIs não têm
+    # handler para GET /api/. O probe apenas registra o comportamento.
     try:
         api_response = _fetch(API_BASE_URL)
         print("API_ROOT_BEGIN")
@@ -192,7 +222,7 @@ def main() -> int:
         print(f"ERROR: {exc}")
         print("API_ROOT_END")
 
-    if interesting_chunks or api_route_hints:
+    if interesting_chunks or api_route_hints or http_call_hints:
         print("PROBE_RESULT: API_STRUCTURE_HINTS_FOUND")
         return 0
 
