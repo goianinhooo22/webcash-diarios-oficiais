@@ -173,17 +173,18 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         if not file_url:
             return None
 
+        edition_number_text = str(edition_number).strip()
         entry_id = self._first_value(item, "id", "uuid")
         original_url = (
-            f"{self.base_url}/diario-oficial/detalhe/{entry_id}"
+            f"{self.base_url}/diario-oficial/visualizar/{edition_number_text}?id={entry_id}"
             if entry_id is not None
             else self.base_url
         )
         return {
-            "edition_number": str(edition_number).strip(),
+            "edition_number": edition_number_text,
             "publication_date": publication_date,
             # O contrato atual do SearchService baixa por edition_id. Para Araguaína,
-            # o identificador externo é o próprio URL oficial e estável do PDF.
+            # o identificador externo é o próprio URL oficial do PDF.
             "edition_id": file_url,
             "original_url": original_url,
             "file_url": file_url,
