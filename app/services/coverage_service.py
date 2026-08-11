@@ -28,9 +28,12 @@ TARGET_SCOPE_CATALOG: tuple[dict[str, str], ...] = (
 TARGET_SCOPE_CODES = frozenset(item["code"] for item in TARGET_SCOPE_CATALOG)
 
 
-def get_coverage_catalog() -> list[dict[str, object]]:
+def get_coverage_catalog(
+    *,
+    enabled_codes: Iterable[str] | None = None,
+) -> list[dict[str, object]]:
     registered = set(get_registered_scope_codes())
-    enabled = set(get_enabled_adapter_codes())
+    enabled = set(enabled_codes) if enabled_codes is not None else set(get_enabled_adapter_codes())
     catalog: list[dict[str, object]] = []
 
     for item in TARGET_SCOPE_CATALOG:
@@ -93,14 +96,26 @@ def build_coverage_summary(
     end_date: date | datetime | str,
     searched_sources: Iterable[str],
     mode: str,
+    enabled_codes: Iterable[str] | None = None,
 ) -> dict[str, object]:
     sources = list(dict.fromkeys(str(source) for source in searched_sources))
-    catalog = get_coverage_catalog()
-    planned = [item["code"] for item in catalog if item["implementation_status"] == "PLANNED"]
+    searched_set = set(sources)
+    catalog = get_coverage_catalog(enabled_codes=enabled_codes)
+
+    enabled_not_searched = [
+        item["code"]
+        for item in catalog
+        if item["implementation_status"] == "ENABLED" and item["code"] not in searched_set
+    ]
     implemented_disabled = [
         item["code"]
         for item in catalog
         if item["implementation_status"] == "IMPLEMENTED_DISABLED"
+    ]
+    planned = [
+        item["code"]
+        for item in catalog
+        if item["implementation_status"] == "PLANNED"
     ]
 
     return {
@@ -112,13 +127,15 @@ def build_coverage_summary(
         "searched_convenios": sources,
         "searched_count": len(sources),
         "coverage_limit": [item["code"] for item in TARGET_SCOPE_CATALOG],
+        "enabled_but_not_searched": enabled_not_searched,
         "implemented_but_disabled": implemented_disabled,
         "not_implemented_yet": planned,
         "notice": (
-            "A pesquisa é limitada aos convênios definidos pela WebCash. Somente escopos "
-            "ENABLED são consultados. IMPLEMENTED_DISABLED já existem no sistema, mas não "
-            "foram pesquisados nesta execução. PLANNED ainda não foram implementados. Nenhum "
-            "desses dois grupos pode ser tratado como resultado negativo."
+            "A pesquisa é limitada aos convênios definidos pela WebCash. Somente os códigos em "
+            "searched_convenios foram consultados nesta execução. ENABLED que não estejam nessa "
+            "lista aparecem em enabled_but_not_searched. IMPLEMENTED_DISABLED já existem no "
+            "sistema, mas estão desligados. PLANNED ainda não foram implementados. Nenhum escopo "
+            "não pesquisado pode ser tratado como resultado negativo."
         ),
     }
 
