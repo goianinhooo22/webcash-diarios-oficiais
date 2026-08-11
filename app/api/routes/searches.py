@@ -44,6 +44,17 @@ def _serialize_search(search: object) -> dict[str, object]:
     }
 
 
+def _serialize_source(source: object) -> dict[str, object]:
+    return {
+        "source_id": getattr(source, "source_id", None),
+        "selected": getattr(source, "selected", False),
+        "status": getattr(source, "status", None),
+        "error_type": getattr(source, "error_type", None),
+        "error_message": getattr(source, "error_message", None),
+        "processed_at": getattr(source, "processed_at", None),
+    }
+
+
 def _serialize_result(result: object) -> dict[str, object]:
     return {
         "result_id": getattr(result, "id", None),
@@ -78,6 +89,7 @@ def create_search(payload: SearchCreateRequest) -> dict[str, object]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     data = _serialize_search(search)
+    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(str(search.id))]
     data["message"] = "Pesquisa registrada e processada com as fontes habilitadas."
     return data
 
@@ -94,7 +106,9 @@ def get_search(search_id: str) -> dict[str, object]:
     search = service.get_search(search_id)
     if search is None:
         raise HTTPException(status_code=404, detail="Search not found")
-    return _serialize_search(search)
+    data = _serialize_search(search)
+    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
+    return data
 
 
 @router.get("/{search_id}/results")
@@ -104,7 +118,9 @@ def get_search_results(search_id: str) -> dict[str, object]:
     if search is None:
         raise HTTPException(status_code=404, detail="Search not found")
     results = service.list_results(search_id)
+    search_data = _serialize_search(search)
+    search_data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
     return {
-        "search": _serialize_search(search),
+        "search": search_data,
         "results": [_serialize_result(result) for result in results],
     }
