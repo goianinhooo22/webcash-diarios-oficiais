@@ -80,10 +80,46 @@ def _serialize_result(result: object) -> dict[str, object]:
     }
 
 
+_MOJIBAKE_MARKERS = ("Ã", "Â", "â€", "â€™", "â€œ", "â€")
+
+
+def _repair_mojibake(value: str) -> str:
+    """Corrige somente textos que apresentam sinais claros de UTF-8 mal decodificado.
+
+    O texto persistido no banco não é alterado; a correção existe apenas no arquivo
+    de exportação. Se a conversão não for possível ou não melhorar o texto, o valor
+    original é preservado.
+    """
+    if not any(marker in value for marker in _MOJIBAKE_MARKERS):
+        return value
+
+    candidates: list[str] = []
+    for encoding in ("latin-1", "cp1252"):
+        try:
+            candidates.append(value.encode(encoding).decode("utf-8"))
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+
+    if not candidates:
+        return value
+
+    def score(text: str) -> int:
+        return sum(text.count(marker) for marker in _MOJIBAKE_MARKERS)
+
+    repaired = min(candidates, key=score)
+    return repaired if score(repaired) < score(value) else value
+
+
 def _flatten_csv_text(value: object) -> object:
     if not isinstance(value, str):
         return value
-    return " ".join(value.split())
+    return " ".join(_repair_mojibake(value).split())
+
+
+def _clean_csv_value(value: object) -> object:
+    if isinstance(value, str):
+        return _repair_mojibake(value)
+    return value
 
 
 def _build_csv_content(rows: list[dict[str, object]]) -> str:
@@ -114,7 +150,7 @@ def _build_csv_content(rows: list[dict[str, object]]) -> str:
     )
     writer.writeheader()
     for row in rows:
-        excel_row = dict(row)
+        excel_row = {key: _clean_csv_value(value) for key, value in row.items()}
         excel_row["trecho"] = _flatten_csv_text(excel_row.get("trecho", ""))
         writer.writerow(excel_row)
     return buffer.getvalue()
