@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from urllib.parse import urlencode, urljoin, urlparse
+
+import requests
+
+from app.adapters.base import BaseDiarioAdapter
+from app.core.config import settings
+from app.core.exceptions import SourceStructureChangedError
+from app.core.security import validate_url
+from app.core.tls import configure_system_trust_store
+
+
+class AraguainaDiarioAdapter(BaseDiarioAdapter):
+    base_url = "https://diariooficial.araguaina.to.gov.br"
+    api_base_url = "https://api-araguaina.barcodigital.com.br/api"
+    search_path = "/publico/site-institucional/busca"
+    user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
+
+    def get_source_info(self) -> dict[str, object]:
+        return {
+            "id": "ARAGUAINA_DIARIO",
+            "code": "ARAGUAINA_DIARIO",
+            "name": "Diário Oficial do Município de Araguaína",
+            "city": "Araguaína",
+            "state": "TO",
+            "entity_type": "DIARY",
+            "official_url": self.base_url,
+            "adapter_name": "AraguainaDiarioAdapter",
+            "active": True,
+            "status": "ACTIVE",
+        }
+
+    def get_health(self) -> dict[str, object]:
+        started_at = datetime.utcnow()
+        try:
+            response = self._request_json(self._build_search_url("diario"))
+            structure_valid = isinstance(response, dict) and "diarios" in response
+            elapsed_ms = (datetime.utcnow() - started_at).total_seconds() * 1000
+            return {
+                "status": "OK" if structure_valid else "ERROR",
+                "last_checked_at": datetime.utcnow().isoformat(),
+                "last_success": datetime.utcnow().isoformat() if structure_valid else None,
+                "last_failure": None if structure_valid else "Resposta da busca de Araguaína sem bloco 'diarios'",
+                "consecutive_failures": 0 if structure_valid else 1,
+                "response_time": round(elapsed_ms, 2),
+                "structure_valid": structure_valid,
+                "tls_verification": "system_trust_store",
+            }
+        except (requests.RequestException, ValueError, SourceStructureChangedError) as exc:
+            return {
+                "status": "ERROR",
+                "last_checked_at": datetime.utcnow().isoformat(),
+                "last_success": None,
+                "last_failure": str(exc),
+                "consecutive_failures": 1,
+                "response_time": None,
+                "structure_valid": False,
+                "tls_verification": "system_trust_store",
+            }
+
+    def validate_connection(self) -> bool:
+        health = self.get_health()
+        return health.get("status") == "OK" and health.get("structure_valid") is True
+
+    def list_editions(
+        self,
+        start_date: str,
+        end_date: str,
+        html_text: str | None = None,
+    ) -> list[dict[str, object]]:
+        # O frontend público expõe busca por termo, mas ainda não foi confirmado um
+        # endpoint oficial de listagem integral por intervalo. Não simulamos uma
+        # listagem incompleta, pois isso poderia produzir falso negativo.
+        raise SourceStructureChangedError(
+            "Araguaína ainda não possui contrato validado para listar todas as edições por período"
+        )
+
+    def get_edition_metadata(self, edition_id: str) -> dict[str, object]:
+        return {
+            "id": str(edition_id),
+            "download_url": None,
+        }
+
+    def download_edition(self, edition_id: str) -> bytes:
+        # SearchService normalmente recebe o ID extraído da própria URL do PDF.
+        # Enquanto o portal não tiver o contrato de detalhe formalmente validado,
+        # aceitamos apenas IDs numéricos na rota pública de arquivos já observada.
+        text_id = str(edition_id).strip()
+        if not text_id.isdigit():
+            raise ValueError("Invalid Araguaína diary file id")
+        url = f"{self.base_url}/Arquivo/DiarioOficial/pdf/{text_id}.pdf"
+        return self._download_pdf(url)
+
+    def extract_publication_urls(self, edition_id: str) -> list[str]:
+        text_id = str(edition_id).strip()
+        if not text_id.isdigit():
+            return []
+        return [f"{self.base_url}/Arquivo/DiarioOficial/pdf/{text_id}.pdf"]
+
+    def search_remote(
+        self,
+        query: str,
+        start_date: str,
+        end_date: str,
+        html_text: str | None = None,
+    ) -> list[dict[str, object]]:
+        payload: Any
+        if html_text is not None:
+            raise SourceStructureChangedError("Fixture HTML não é suportada pelo adapter JSON de Araguaína")
+        payload = self._request_json(self._build_search_url(query))
+
+        if not isinstance(payload, dict) or "diarios" not in payload:
+            raise SourceStructureChangedError("Resposta da busca de Araguaína sem bloco 'diarios'")
+
+        diarios = payload.get("diarios") or []
+        if not isinstance(diarios, list):
+            raise SourceStructureChangedError("Campo 'diarios' da busca de Araguaína não é uma lista")
+
+        start = self._parse_date(start_date)
+        end = self._parse_date(end_date)
+        results: list[dict[str, object]] = []
+
+        for item in diarios:
+            if not isinstance(item, dict):
+                continue
+            parsed = self._parse_diario_item(item)
+            if parsed is None:
+                continue
+            publication_date = parsed["publication_date"]
+            assert isinstance(publication_date, datetime)
+            if start.date() <= publication_date.date() <= end.date():
+                results.append(parsed)
+
+        return results
+
+    def normalize_metadata(self, raw: dict[str, object]) -> dict[str, object]:
+        publication_date = raw.get("publication_date")
+        if isinstance(publication_date, str) and publication_date:
+            publication_date = self._parse_date(publication_date)
+
+        return {
+            "edition_number": str(raw.get("edition_number") or "").strip(),
+            "publication_date": publication_date,
+            "original_url": raw.get("original_url"),
+            "file_url": raw.get("file_url"),
+            "edition_id": raw.get("edition_id"),
+        }
+
+    def _parse_diario_item(self, item: dict[str, Any]) -> dict[str, object] | None:
+        edition_number = self._first_value(item, "edicao", "numero_edicao", "numero", "edition")
+        date_value = self._first_value(
+            item,
+            "data_publicacao",
+            "data",
+            "publicado_em",
+            "created_at",
+            "data_edicao",
+        )
+        if edition_number is None or date_value is None:
+            return None
+
+        try:
+            publication_date = self._parse_date(str(date_value))
+        except ValueError:
+            return None
+
+        file_url = self._extract_file_url(item)
+        edition_id = self._extract_file_id(item, file_url)
+        if not file_url or not edition_id:
+            return None
+
+        detail_id = self._first_value(item, "id", "uuid")
+        original_url = (
+            f"{self.base_url}/diario-oficial/detalhe/{detail_id}"
+            if detail_id is not None
+            else self.base_url
+        )
+
+        return {
+            "edition_number": str(edition_number).strip(),
+            "publication_date": publication_date,
+            "edition_id": str(edition_id),
+            "original_url": original_url,
+            "file_url": file_url,
+        }
+
+    def _extract_file_url(self, item: dict[str, Any]) -> str | None:
+        direct = self._first_value(
+            item,
+            "arquivo",
+            "arquivo_url",
+            "url_arquivo",
+            "pdf",
+            "pdf_url",
+            "url_pdf",
+            "file_url",
+        )
+        candidates: list[str] = []
+        if isinstance(direct, str):
+            candidates.append(direct)
+        elif isinstance(direct, dict):
+            for key in ("url", "src", "path", "caminho", "arquivo"):
+                value = direct.get(key)
+                if isinstance(value, str):
+                    candidates.append(value)
+
+        for key, value in item.items():
+            if isinstance(value, str) and any(term in key.lower() for term in ("arquivo", "pdf")):
+                candidates.append(value)
+
+        for candidate in candidates:
+            candidate = candidate.strip()
+            if not candidate:
+                continue
+            absolute = urljoin(f"{self.base_url}/", candidate)
+            host = (urlparse(absolute).hostname or "").lower()
+            if host == "diariooficial.araguaina.to.gov.br" and ".pdf" in absolute.lower():
+                return absolute
+        return None
+
+    @staticmethod
+    def _extract_file_id(item: dict[str, Any], file_url: str | None) -> str | None:
+        for key in ("arquivo_id", "diario_arquivo_id", "file_id"):
+            value = item.get(key)
+            if value is not None and str(value).strip().isdigit():
+                return str(value).strip()
+
+        if file_url:
+            filename = urlparse(file_url).path.rsplit("/", 1)[-1]
+            stem = filename.rsplit(".", 1)[0]
+            if stem.isdigit():
+                return stem
+        return None
+
+    @staticmethod
+    def _first_value(item: dict[str, Any], *keys: str) -> Any:
+        for key in keys:
+            if key in item and item[key] not in (None, ""):
+                return item[key]
+        return None
+
+    def _build_search_url(self, query: str) -> str:
+        return f"{self.api_base_url}{self.search_path}?{urlencode({'termo': query})}"
+
+    def _request_json(self, url: str) -> Any:
+        configure_system_trust_store()
+        response = requests.get(
+            validate_url(url),
+            headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+            timeout=max(settings.adapter_timeout_seconds, 30),
+        )
+        response.raise_for_status()
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise SourceStructureChangedError("A API de Araguaína não retornou JSON válido") from exc
+
+    def _download_pdf(self, url: str) -> bytes:
+        configure_system_trust_store()
+        response = requests.get(
+            validate_url(url),
+            headers={"User-Agent": self.user_agent},
+            timeout=max(settings.adapter_timeout_seconds, 30),
+        )
+        response.raise_for_status()
+        if not response.content.startswith(b"%PDF"):
+            raise SourceStructureChangedError("O download de Araguaína não retornou um PDF válido")
+        return response.content
+
+    @staticmethod
+    def _parse_date(value: str) -> datetime:
+        text = str(value).strip()
+        if "T" in text:
+            try:
+                return datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                pass
+        for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
+            try:
+                return datetime.strptime(text, fmt)
+            except ValueError:
+                continue
+        raise ValueError(f"Invalid Araguaína publication date: {value}")
