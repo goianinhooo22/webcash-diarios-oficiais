@@ -60,7 +60,13 @@ SOURCE_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
 }
 
 
+def get_registered_scope_codes() -> list[str]:
+    """Lista todos os escopos existentes no código, independentemente do ambiente."""
+    return list(SEARCH_SCOPES.keys())
+
+
 def get_enabled_adapter_codes() -> list[str]:
+    """Lista apenas os escopos habilitados pela configuração atual do ambiente."""
     return [code for code in settings.enabled_source_codes if code in SEARCH_SCOPES]
 
 
@@ -103,8 +109,15 @@ def get_scope_info(source_code: str) -> dict[str, object]:
         "active": True,
         "status": "ACTIVE",
         "physical_source_id": scope.physical_source_id,
+        "enabled": scope.code in get_enabled_adapter_codes(),
     }
 
 
+def list_registered_sources() -> list[dict[str, object]]:
+    """Lista todos os escopos conhecidos pelo sistema, inclusive desabilitados."""
+    return [get_scope_info(code) for code in get_registered_scope_codes()]
+
+
 def list_sources() -> list[dict[str, object]]:
+    """Lista apenas os escopos habilitados no ambiente atual."""
     return [get_scope_info(code) for code in get_enabled_adapter_codes()]
