@@ -79,19 +79,29 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
     def get_edition_metadata(self, edition_id: str) -> dict[str, object]:
         return {
             "id": str(edition_id),
-            "download_url": None,
+            "download_url": str(edition_id),
         }
 
     def download_edition(self, edition_id: str) -> bytes:
-        raise SourceStructureChangedError(
-            "Araguaína exige o file_url oficial retornado pela API para baixar a edição"
-        )
-
-    def download_edition_url(self, file_url: str) -> bytes:
-        return self._download_pdf(file_url)
+        url = str(edition_id).strip()
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or host not in {
+            "araguaina.to.gov.br",
+            "diariooficial.araguaina.to.gov.br",
+        }:
+            raise ValueError("Invalid Araguaína diary PDF URL")
+        if not parsed.path.lower().endswith(".pdf"):
+            raise ValueError("Invalid Araguaína diary PDF URL")
+        return self._download_pdf(url)
 
     def extract_publication_urls(self, edition_id: str) -> list[str]:
-        return []
+        url = str(edition_id).strip()
+        try:
+            validate_url(url)
+        except ValueError:
+            return []
+        return [url] if urlparse(url).path.lower().endswith(".pdf") else []
 
     def search_remote(
         self,
@@ -164,17 +174,20 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
             return None
 
         entry_id = self._first_value(item, "id", "uuid")
-        if entry_id is None:
-            return None
-
-        detail_url = f"{self.base_url}/diario-oficial/detalhe/{entry_id}"
+        original_url = (
+            f"{self.base_url}/diario-oficial/detalhe/{entry_id}"
+            if entry_id is not None
+            else self.base_url
+        )
         return {
             "edition_number": str(edition_number).strip(),
             "publication_date": publication_date,
-            # O ID estável da entrada retornada pela API, não o nome do arquivo PDF.
-            "edition_id": str(entry_id),
-            "original_url": detail_url,
+            # O contrato atual do SearchService baixa por edition_id. Para Araguaína,
+            # o identificador externo é o próprio URL oficial e estável do PDF.
+            "edition_id": file_url,
+            "original_url": original_url,
             "file_url": file_url,
+            "source_record_id": str(entry_id) if entry_id is not None else None,
         }
 
     def _extract_file_url(self, item: dict[str, Any]) -> str | None:
@@ -215,8 +228,13 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
             else:
                 absolute = urljoin(f"{self.public_files_base_url}/", candidate)
 
-            host = (urlparse(absolute).hostname or "").lower()
-            if host in {"araguaina.to.gov.br", "diariooficial.araguaina.to.gov.br"} and ".pdf" in absolute.lower():
+            parsed = urlparse(absolute)
+            host = (parsed.hostname or "").lower()
+            if (
+                parsed.scheme == "https"
+                and host in {"araguaina.to.gov.br", "diariooficial.araguaina.to.gov.br"}
+                and parsed.path.lower().endswith(".pdf")
+            ):
                 return absolute
         return None
 
