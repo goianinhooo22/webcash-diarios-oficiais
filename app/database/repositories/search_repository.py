@@ -4,11 +4,14 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from app.database.models.edition import Edition
 from app.database.models.evidence import Evidence
+from app.database.models.publication import Publication
 from app.database.models.search import Search
 from app.database.models.search_person import SearchPerson
 from app.database.models.search_result import SearchResult
 from app.database.models.search_source import SearchSource
+from app.database.models.source import Source
 from app.database.session import SessionLocal
 from app.utils.names import normalize_name
 
@@ -16,6 +19,56 @@ from app.utils.names import normalize_name
 class SearchRepository:
     def __init__(self, session: Any | None = None) -> None:
         self._session: Session = session or SessionLocal()
+
+    def ensure_source(self, source_info: dict[str, object]) -> Source:
+        source_id = str(source_info.get("id") or source_info.get("code") or "").strip()
+        if not source_id:
+            raise ValueError("Source must have an id or code")
+
+        source = self._session.get(Source, source_id)
+        values = {
+            "code": str(source_info.get("code") or source_id),
+            "name": str(source_info.get("name") or source_id),
+            "city": str(source_info.get("city") or ""),
+            "state": str(source_info.get("state") or ""),
+            "entity_type": str(source_info.get("entity_type") or "DIARY"),
+            "official_url": str(source_info.get("official_url") or ""),
+            "adapter_name": str(source_info.get("adapter_name") or ""),
+            "active": bool(source_info.get("active", True)),
+            "status": str(source_info.get("status") or "ACTIVE"),
+        }
+        if source is None:
+            source = Source(id=source_id, **values)
+            self._session.add(source)
+        else:
+            for key, value in values.items():
+                setattr(source, key, value)
+        self._session.flush()
+        return source
+
+    def ensure_edition(self, source_id: str, metadata: dict[str, object]) -> Edition:
+        edition_id = str(metadata.get("edition_id") or "").strip()
+        if not edition_id:
+            raise ValueError("Edition metadata must include edition_id")
+
+        edition = self._session.get(Edition, edition_id)
+        values = {
+            "source_id": source_id,
+            "edition_number": str(metadata.get("edition_number") or edition_id),
+            "publication_date": metadata.get("publication_date"),
+            "original_url": str(metadata.get("original_url") or ""),
+            "file_url": str(metadata.get("file_url") or ""),
+            "processing_status": "INDEXED",
+            "indexed_at": datetime.now(),
+        }
+        if edition is None:
+            edition = Edition(id=edition_id, **values)
+            self._session.add(edition)
+        else:
+            for key, value in values.items():
+                setattr(edition, key, value)
+        self._session.flush()
+        return edition
 
     def create_search(
         self,
@@ -53,7 +106,7 @@ class SearchRepository:
                 id=f"{search_id}-source-{source_code}",
                 search_id=search_id,
                 source_id=source_code,
-                selected="true",
+                selected=True,
             )
             self._session.add(source)
 
@@ -77,6 +130,20 @@ class SearchRepository:
             .one_or_none()
         )
 
+    def get_result(self, result_id: str) -> SearchResult | None:
+        return self._session.get(SearchResult, result_id)
+
+    def list_results(self, search_id: str) -> list[SearchResult]:
+        return (
+            self._session.query(SearchResult)
+            .filter(SearchResult.search_id == search_id)
+            .order_by(SearchResult.publication_date.asc(), SearchResult.created_at.asc())
+            .all()
+        )
+
+    def get_publication(self, publication_id: str) -> Publication | None:
+        return self._session.get(Publication, publication_id)
+
     def save_result(
         self,
         *,
@@ -94,7 +161,7 @@ class SearchRepository:
         page: str,
         excerpt: str,
         original_url: str,
-        edition_id: str | None,
+        edition_id: str,
         publication_id: str | None,
     ) -> SearchResult:
         search_person = self.get_person(search_id, person_name)
@@ -121,7 +188,7 @@ class SearchRepository:
             page=page,
             excerpt=excerpt,
             original_url=original_url,
-            reviewed="false",
+            reviewed=False,
             review_status="PENDING_REVIEW",
             created_at=datetime.now(),
         )
@@ -164,6 +231,18 @@ class SearchRepository:
         search.updated_at = datetime.now()
         self._session.commit()
         return search
+
+    def review_result(self, result_id: str, review_status: str) -> SearchResult:
+        result = self.get_result(result_id)
+        if result is None:
+            raise ValueError(f"Result {result_id} not found")
+        allowed = {"PENDING_REVIEW", "CONFIRMED", "FALSE_POSITIVE", "IGNORED"}
+        if review_status not in allowed:
+            raise ValueError(f"Invalid review status: {review_status}")
+        result.review_status = review_status
+        result.reviewed = review_status != "PENDING_REVIEW"
+        self._session.commit()
+        return result
 
     def get_person_timeline(self, person_id: str) -> list[dict[str, Any]]:
         results = (
