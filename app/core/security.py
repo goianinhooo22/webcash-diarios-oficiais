@@ -7,6 +7,7 @@ ALLOWED_HOSTS = {
     "diariooficial.to.gov.br",
     "doe.to.gov.br",
     "diariooficial.araguaina.to.gov.br",
+    "api-araguaina.barcodigital.com.br",
 }
 
 
