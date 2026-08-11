@@ -62,6 +62,9 @@ class SearchService:
     def get_search_sources(self, search_id: str) -> list[Any]:
         return self._repository.get_search_sources(search_id)
 
+    def list_search_people(self, search_id: str) -> list[Any]:
+        return self._repository.list_search_people(search_id)
+
     def list_results(self, search_id: str) -> list[Any]:
         return self._repository.list_results(search_id)
 
@@ -76,6 +79,74 @@ class SearchService:
 
     def get_person_timeline(self, person_id: str) -> list[dict[str, Any]]:
         return self._repository.get_person_timeline(person_id)
+
+    def build_report_rows(self, search_id: str) -> list[dict[str, Any]]:
+        search = self.get_search(search_id)
+        if search is None:
+            raise ValueError(f"Search {search_id} not found")
+
+        people = self.list_search_people(search_id)
+        results = self.list_results(search_id)
+        sources = self.get_search_sources(search_id)
+        results_by_person: dict[str, list[Any]] = {}
+        for result in results:
+            results_by_person.setdefault(str(result.person_id), []).append(result)
+
+        incomplete = any(str(item.status) != "COMPLETED" for item in sources)
+        rows: list[dict[str, Any]] = []
+        for person in people:
+            person_results = results_by_person.get(str(person.id), [])
+            if not person_results:
+                rows.append(
+                    {
+                        "nome": person.name,
+                        "status": "PESQUISA_INCOMPLETA" if incomplete else "SEM_EVENTO_RELEVANTE",
+                        "categoria": "",
+                        "efeito": "",
+                        "data_publicacao": "",
+                        "fonte": "",
+                        "pagina": "",
+                        "trecho": "",
+                        "link": "",
+                        "publication_id": "",
+                    }
+                )
+                continue
+
+            for result in person_results:
+                rows.append(
+                    {
+                        "nome": person.name,
+                        "status": self._human_status(str(result.category), str(result.act_effect)),
+                        "categoria": result.category,
+                        "efeito": result.act_effect,
+                        "data_publicacao": result.publication_date.date().isoformat() if result.publication_date else "",
+                        "fonte": result.source_id,
+                        "pagina": result.page or "",
+                        "trecho": result.excerpt or "",
+                        "link": result.original_url or "",
+                        "publication_id": result.publication_id or "",
+                    }
+                )
+        return rows
+
+    @staticmethod
+    def _human_status(category: str, act_effect: str) -> str:
+        labels = {
+            "EXONERATION": "EXONERADO(A)",
+            "DISMISSAL": "DEMITIDO(A)",
+            "SEPARATION": "DESLIGADO(A)",
+            "VACANCY": "VACANCIA",
+            "RETIREMENT": "APOSENTADORIA",
+            "PENSION": "PENSAO/PENSIONISTA",
+            "RELEVANT_LEAVE": "LICENCA/AFASTAMENTO_RELEVANTE",
+            "MUNICIPAL_TO_STATE": "MOVIMENTACAO_MUNICIPIO_ESTADO",
+            "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT": "POSSIVEL_MOVIMENTACAO_MUNICIPIO_ESTADO",
+        }
+        status = labels.get(category, category or "EVENTO_RELEVANTE")
+        if act_effect == "REQUESTED":
+            return f"{status} - A PEDIDO"
+        return status
 
     def _extract_names(self, payload: Any) -> list[str]:
         if payload is None:
@@ -247,6 +318,16 @@ class SearchService:
             if not self._classification.is_relevant(category):
                 continue
 
+            page_number = str(page.get("page") or "")
+            source_url = str(metadata.get("file_url") or metadata.get("original_url") or "")
+            publication = self._repository.ensure_publication(
+                edition_id=edition.id,
+                page=page_number,
+                excerpt=excerpt,
+                original_url=source_url,
+                category=category,
+            )
+
             result = self._repository.save_result(
                 search_id=search_id,
                 person_name=person_name,
@@ -259,19 +340,19 @@ class SearchService:
                 category=category,
                 act_effect=act_effect,
                 publication_date=metadata.get("publication_date"),
-                page=str(page.get("page") or ""),
+                page=page_number,
                 excerpt=excerpt,
-                original_url=str(metadata.get("file_url") or metadata.get("original_url") or ""),
+                original_url=source_url,
                 edition_id=edition.id,
-                publication_id=None,
+                publication_id=publication.id,
             )
             self._repository.save_evidence(
                 result_id=result.id,
                 edition=str(metadata.get("edition_number") or ""),
                 source=source_code,
-                page=str(page.get("page") or ""),
+                page=page_number,
                 excerpt=excerpt,
-                original_url=str(metadata.get("file_url") or metadata.get("original_url") or ""),
+                original_url=source_url,
                 file_hash=file_hash,
             )
             saved_count += 1
@@ -284,8 +365,8 @@ class SearchService:
         if not lines:
             return None
         for index in range(len(lines)):
-            start = max(0, index - 2)
-            end = min(len(lines), index + 4)
+            start = max(0, index - 5)
+            end = min(len(lines), index + 7)
             block = "\n".join(lines[start:end])
             if normalized_person in normalize_name(block):
                 return block[:2500]
