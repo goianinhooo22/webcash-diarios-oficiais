@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from alembic import command
 from alembic.config import Config
@@ -10,7 +15,6 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_BASE_TABLES = {
     "sources",
     "editions",
@@ -44,14 +48,12 @@ def _legacy_database_problem() -> str | None:
 
     if not tables:
         return None
-
     if "alembic_version" not in tables:
         return "Banco SQLite antigo detectado sem controle do Alembic."
 
     missing = REQUIRED_BASE_TABLES - tables
     if missing:
         return f"Banco SQLite incompatível com o schema atual. Tabelas ausentes: {', '.join(sorted(missing))}."
-
     return None
 
 
