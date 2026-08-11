@@ -26,6 +26,29 @@ REQUIRED_TABLES = {
     "alembic_version",
 }
 
+REQUIRED_PATHS = {
+    "/api/health",
+    "/api/searches",
+    "/api/searches/{search_id}",
+    "/api/searches/{search_id}/results",
+    "/api/results/{result_id}",
+    "/api/results/{result_id}/review",
+}
+
+
+def _get_openapi_paths() -> set[str]:
+    """Return public API paths using FastAPI's generated OpenAPI schema.
+
+    Newer FastAPI versions may keep internal router wrapper objects in
+    ``app.routes`` that do not expose a ``path`` attribute. The OpenAPI
+    schema is the stable public representation we actually want to verify.
+    """
+    schema = app.openapi()
+    raw_paths = schema.get("paths", {})
+    if not isinstance(raw_paths, dict):
+        return set()
+    return {str(path) for path in raw_paths}
+
 
 def main() -> int:
     print(f"PYTHON: {sys.version.split()[0]}")
@@ -48,18 +71,12 @@ def main() -> int:
     for source in sources:
         print(f"SOURCE: {source.get('code')} - {source.get('name')}")
 
-    paths = {route.path for route in app.routes}
-    required_paths = {
-        "/api/health",
-        "/api/searches",
-        "/api/searches/{search_id}",
-        "/api/searches/{search_id}/results",
-        "/api/results/{result_id}",
-        "/api/results/{result_id}/review",
-    }
-    missing_paths = sorted(required_paths - paths)
+    paths = _get_openapi_paths()
+    missing_paths = sorted(REQUIRED_PATHS - paths)
     if missing_paths:
         print(f"API_ROUTES: FAIL - missing: {', '.join(missing_paths)}")
+        if paths:
+            print(f"API_ROUTES_DISCOVERED: {', '.join(sorted(paths))}")
         return 1
 
     print("API_ROUTES: OK")
