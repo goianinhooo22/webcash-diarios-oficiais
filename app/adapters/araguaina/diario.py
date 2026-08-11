@@ -15,8 +15,8 @@ from app.core.tls import configure_system_trust_store
 
 class AraguainaDiarioAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.araguaina.to.gov.br"
-    public_files_base_url = "https://araguaina.to.gov.br"
     api_base_url = "https://api-araguaina.barcodigital.com.br/api"
+    storage_base_url = "https://api-araguaina.barcodigital.com.br/arquivo/"
     search_path = "/publico/site-institucional/busca"
     user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
 
@@ -87,8 +87,9 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
         if parsed.scheme != "https" or host not in {
-            "araguaina.to.gov.br",
+            "api-araguaina.barcodigital.com.br",
             "diariooficial.araguaina.to.gov.br",
+            "araguaina.to.gov.br",
         }:
             raise ValueError("Invalid Araguaína diary PDF URL")
         if not parsed.path.lower().endswith(".pdf"):
@@ -183,8 +184,6 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         return {
             "edition_number": edition_number_text,
             "publication_date": publication_date,
-            # O contrato atual do SearchService baixa por edition_id. Para Araguaína,
-            # o identificador externo é o próprio URL oficial do PDF.
             "edition_id": file_url,
             "original_url": original_url,
             "file_url": file_url,
@@ -192,9 +191,17 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         }
 
     def _extract_file_url(self, item: dict[str, Any]) -> str | None:
+        # Contrato observado no frontend atual: o campo `url` retornado pela API
+        # é um caminho lógico e a aplicação abre `urlArmazenamento + url`, onde
+        # urlArmazenamento = https://api-araguaina.barcodigital.com.br/arquivo/.
+        raw_api_url = item.get("url")
+        if isinstance(raw_api_url, str) and raw_api_url.strip():
+            candidate = raw_api_url.strip().lstrip("/")
+            if candidate.lower().endswith(".pdf"):
+                return f"{self.storage_base_url}{candidate}"
+
         direct = self._first_value(
             item,
-            "url",
             "arquivo",
             "arquivo_url",
             "url_arquivo",
@@ -213,7 +220,9 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
                     candidates.append(value)
 
         for key, value in item.items():
-            if isinstance(value, str) and any(term in key.lower() for term in ("arquivo", "pdf", "url")):
+            if key == "url":
+                continue
+            if isinstance(value, str) and any(term in key.lower() for term in ("arquivo", "pdf")):
                 candidates.append(value)
 
         for candidate in candidates:
@@ -224,16 +233,18 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
                 absolute = f"https:{candidate}"
             elif candidate.startswith(("http://", "https://")):
                 absolute = candidate
-            elif candidate.startswith("araguaina.to.gov.br/"):
-                absolute = f"https://{candidate}"
             else:
-                absolute = urljoin(f"{self.public_files_base_url}/", candidate)
+                absolute = urljoin(f"{self.base_url}/", candidate)
 
             parsed = urlparse(absolute)
             host = (parsed.hostname or "").lower()
             if (
                 parsed.scheme == "https"
-                and host in {"araguaina.to.gov.br", "diariooficial.araguaina.to.gov.br"}
+                and host in {
+                    "api-araguaina.barcodigital.com.br",
+                    "araguaina.to.gov.br",
+                    "diariooficial.araguaina.to.gov.br",
+                }
                 and parsed.path.lower().endswith(".pdf")
             ):
                 return absolute
