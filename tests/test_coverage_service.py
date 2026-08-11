@@ -37,13 +37,15 @@ def test_outside_authorized_coverage_is_rejected() -> None:
 
 
 def test_catalog_distinguishes_enabled_implemented_disabled_and_planned() -> None:
-    catalog = get_coverage_catalog()
+    catalog = get_coverage_catalog(
+        enabled_codes=["PALMAS_PREF", "PALMAS_PREV"]
+    )
     by_code = {str(item["code"]): item for item in catalog}
 
-    assert by_code["PALMAS_PREF"]["implementation_status"] in {"ENABLED", "IMPLEMENTED_DISABLED"}
-    assert by_code["PALMAS_PREV"]["implementation_status"] in {"ENABLED", "IMPLEMENTED_DISABLED"}
-    assert by_code["TOCANTINS_SECAD"]["implementation_status"] in {"ENABLED", "IMPLEMENTED_DISABLED"}
-    assert by_code["TOCANTINS_IGEPREV"]["implementation_status"] in {"ENABLED", "IMPLEMENTED_DISABLED"}
+    assert by_code["PALMAS_PREF"]["implementation_status"] == "ENABLED"
+    assert by_code["PALMAS_PREV"]["implementation_status"] == "ENABLED"
+    assert by_code["TOCANTINS_SECAD"]["implementation_status"] == "IMPLEMENTED_DISABLED"
+    assert by_code["TOCANTINS_IGEPREV"]["implementation_status"] == "IMPLEMENTED_DISABLED"
     assert by_code["ARAGUAINA_PREF"]["implementation_status"] == "PLANNED"
 
 
@@ -52,12 +54,19 @@ def test_coverage_summary_never_claims_unsearched_scopes_were_negative() -> None
         start_date="2026-01-01",
         end_date="2026-08-11",
         searched_sources=["PALMAS_PREF", "PALMAS_PREV"],
-        mode="UNKNOWN_CONVENIO",
+        mode="SELECTED_CONVENIOS",
+        enabled_codes=[
+            "PALMAS_PREF",
+            "PALMAS_PREV",
+            "TOCANTINS_SECAD",
+            "TOCANTINS_IGEPREV",
+        ],
     )
 
     assert summary["searched_convenios"] == ["PALMAS_PREF", "PALMAS_PREV"]
-    assert "TOCANTINS_SECAD" in summary["implemented_but_disabled"]
-    assert "TOCANTINS_IGEPREV" in summary["implemented_but_disabled"]
+    assert "TOCANTINS_SECAD" in summary["enabled_but_not_searched"]
+    assert "TOCANTINS_IGEPREV" in summary["enabled_but_not_searched"]
+    assert summary["implemented_but_disabled"] == []
     assert "ARAGUAINA_PREF" in summary["not_implemented_yet"]
     assert "TOCANTINS_SECAD" not in summary["not_implemented_yet"]
     assert "TOCANTINS_IGEPREV" not in summary["not_implemented_yet"]
@@ -65,3 +74,17 @@ def test_coverage_summary_never_claims_unsearched_scopes_were_negative() -> None
         "start_date": "2026-01-01",
         "end_date": "2026-08-11",
     }
+
+
+def test_coverage_summary_lists_implemented_disabled_when_environment_disables_them() -> None:
+    summary = build_coverage_summary(
+        start_date="2026-01-01",
+        end_date="2026-01-31",
+        searched_sources=["PALMAS_PREF", "PALMAS_PREV"],
+        mode="UNKNOWN_CONVENIO",
+        enabled_codes=["PALMAS_PREF", "PALMAS_PREV"],
+    )
+
+    assert summary["enabled_but_not_searched"] == []
+    assert "TOCANTINS_SECAD" in summary["implemented_but_disabled"]
+    assert "TOCANTINS_IGEPREV" in summary["implemented_but_disabled"]
