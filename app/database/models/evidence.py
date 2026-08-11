@@ -17,4 +17,4 @@ class Evidence(Base):
     file_hash = Column(String, nullable=True)
     captured_at = Column(DateTime, nullable=True)
 
-    search_result = relationship("SearchResult")
+    search_result = relationship("SearchResult", back_populates="evidence")
