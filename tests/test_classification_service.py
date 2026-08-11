@@ -7,6 +7,14 @@ def test_exoneration_is_not_dismissal() -> None:
     assert service.is_relevant("EXONERATION") is True
 
 
+def test_exoneration_at_request_effect() -> None:
+    service = ClassificationService()
+    assert service.classify_with_effect("É exonerada, a pedido, ANICE DE SOUZA MOURA") == (
+        "EXONERATION",
+        "REQUESTED",
+    )
+
+
 def test_dismissal_is_distinct() -> None:
     service = ClassificationService()
     assert service.classify("Aplicar pena de demissão ao servidor") == "DISMISSAL"
@@ -32,6 +40,13 @@ def test_intergovernmental_movement_is_relevant() -> None:
     service = ClassificationService()
     category = service.classify("Servidor municipal cedido ao Estado do Tocantins")
     assert category == "MUNICIPAL_TO_STATE"
+    assert service.is_relevant(category) is True
+
+
+def test_state_target_without_municipal_word_is_possible_movement() -> None:
+    service = ClassificationService()
+    category = service.classify("Fica cedido à Secretaria de Estado da Saúde")
+    assert category == "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT"
     assert service.is_relevant(category) is True
 
 
