@@ -105,6 +105,7 @@ class SearchRepository:
                     search_id=search_id,
                     source_id=source_code,
                     selected=True,
+                    status="PENDING",
                 )
             )
 
@@ -116,6 +117,14 @@ class SearchRepository:
 
     def get_search(self, search_id: str) -> Search | None:
         return self._session.get(Search, search_id)
+
+    def get_search_sources(self, search_id: str) -> list[SearchSource]:
+        return (
+            self._session.query(SearchSource)
+            .filter(SearchSource.search_id == search_id)
+            .order_by(SearchSource.source_id.asc())
+            .all()
+        )
 
     def get_person(self, search_id: str, person_name: str) -> SearchPerson | None:
         normalized = normalize_name(person_name)
@@ -215,6 +224,29 @@ class SearchRepository:
         search.updated_at = datetime.now()
         self._session.commit()
         return search
+
+    def update_search_source(
+        self,
+        search_id: str,
+        source_id: str,
+        *,
+        status: str,
+        error_type: str | None = None,
+        error_message: str | None = None,
+    ) -> SearchSource:
+        item = (
+            self._session.query(SearchSource)
+            .filter(SearchSource.search_id == search_id, SearchSource.source_id == source_id)
+            .one_or_none()
+        )
+        if item is None:
+            raise ValueError(f"Search source {source_id} not found in search {search_id}")
+        item.status = status
+        item.error_type = error_type
+        item.error_message = error_message[:1000] if error_message else None
+        item.processed_at = datetime.now()
+        self._session.commit()
+        return item
 
     def review_result(self, result_id: str, review_status: str) -> SearchResult:
         result = self.get_result(result_id)
