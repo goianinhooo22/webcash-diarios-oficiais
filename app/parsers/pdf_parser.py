@@ -3,15 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import fitz
+import pymupdf
 
 
 class PDFParser:
     def extract_pages(self, source: str | Path | bytes) -> list[dict[str, Any]]:
         if isinstance(source, bytes):
-            document = fitz.open(stream=source, filetype="pdf")
+            document = pymupdf.open(stream=source, filetype="pdf")
         else:
-            document = fitz.open(str(source))
+            document = pymupdf.open(str(source))
 
         try:
             pages: list[dict[str, Any]] = []
