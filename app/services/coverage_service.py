@@ -97,6 +97,11 @@ def build_coverage_summary(
     sources = list(dict.fromkeys(str(source) for source in searched_sources))
     catalog = get_coverage_catalog()
     planned = [item["code"] for item in catalog if item["implementation_status"] == "PLANNED"]
+    implemented_disabled = [
+        item["code"]
+        for item in catalog
+        if item["implementation_status"] == "IMPLEMENTED_DISABLED"
+    ]
 
     return {
         "mode": mode,
@@ -107,11 +112,13 @@ def build_coverage_summary(
         "searched_convenios": sources,
         "searched_count": len(sources),
         "coverage_limit": [item["code"] for item in TARGET_SCOPE_CATALOG],
+        "implemented_but_disabled": implemented_disabled,
         "not_implemented_yet": planned,
         "notice": (
-            "A pesquisa é limitada aos convênios definidos pela WebCash e somente os escopos "
-            "implementados e habilitados são consultados. Convênios marcados como PLANNED não "
-            "foram pesquisados e não podem ser tratados como resultado negativo."
+            "A pesquisa é limitada aos convênios definidos pela WebCash. Somente escopos "
+            "ENABLED são consultados. IMPLEMENTED_DISABLED já existem no sistema, mas não "
+            "foram pesquisados nesta execução. PLANNED ainda não foram implementados. Nenhum "
+            "desses dois grupos pode ser tratado como resultado negativo."
         ),
     }
 
