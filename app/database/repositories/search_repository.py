@@ -66,6 +66,17 @@ class SearchRepository:
     def get_search(self, search_id: str) -> Search | None:
         return self._session.get(Search, search_id)
 
+    def get_person(self, search_id: str, person_name: str) -> SearchPerson | None:
+        normalized = normalize_name(person_name)
+        return (
+            self._session.query(SearchPerson)
+            .filter(
+                SearchPerson.search_id == search_id,
+                SearchPerson.normalized_name == normalized,
+            )
+            .one_or_none()
+        )
+
     def save_result(
         self,
         *,
@@ -83,21 +94,17 @@ class SearchRepository:
         page: str,
         excerpt: str,
         original_url: str,
-        edition_id: str,
-        publication_id: str,
+        edition_id: str | None,
+        publication_id: str | None,
     ) -> SearchResult:
-        search_person = (
-            self._session.query(SearchPerson)
-            .filter(SearchPerson.search_id == search_id)
-            .order_by(SearchPerson.id.asc())
-            .first()
-        )
-        person_id = search_person.id if search_person else None
+        search_person = self.get_person(search_id, person_name)
+        if search_person is None:
+            raise ValueError(f"Person {person_name!r} not found in search {search_id}")
 
         result = SearchResult(
             id=f"result-{uuid4().hex}",
             search_id=search_id,
-            person_id=person_id,
+            person_id=search_person.id,
             source_id=source_code,
             edition_id=edition_id,
             publication_id=publication_id,
@@ -108,8 +115,8 @@ class SearchRepository:
             similarity=similarity,
             category=category,
             act_effect=act_effect,
-            ai_category=category,
-            ai_confidence=similarity,
+            ai_category=None,
+            ai_confidence=None,
             publication_date=publication_date,
             page=page,
             excerpt=excerpt,
@@ -162,7 +169,7 @@ class SearchRepository:
         results = (
             self._session.query(SearchResult)
             .filter(SearchResult.person_id == person_id)
-            .order_by(SearchResult.created_at.asc())
+            .order_by(SearchResult.publication_date.asc(), SearchResult.created_at.asc())
             .all()
         )
         return [
@@ -170,6 +177,7 @@ class SearchRepository:
                 "person_id": person_id,
                 "source_id": result.source_id,
                 "category": result.category,
+                "act_effect": result.act_effect,
                 "excerpt": result.excerpt,
                 "publication_date": result.publication_date,
                 "original_url": result.original_url,
