@@ -18,11 +18,16 @@ from app.core.tls import configure_system_trust_store
 
 
 BASE_URL = "https://diariooficial.araguaina.to.gov.br/"
+API_BASE_URL = "https://api-araguaina.barcodigital.com.br/api/"
 USER_AGENT = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
 
 
-def _same_official_host(url: str) -> bool:
-    return (urlparse(url).hostname or "").lower() == "diariooficial.araguaina.to.gov.br"
+def _allowed_probe_host(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in {
+        "diariooficial.araguaina.to.gov.br",
+        "api-araguaina.barcodigital.com.br",
+    }
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -39,14 +44,52 @@ def _fetch(url: str) -> requests.Response:
     return response
 
 
+def _print_strings(label: str, source_url: str, text: str) -> list[str]:
+    keywords = (
+        "diario",
+        "materia",
+        "busca",
+        "buscar",
+        "pesquis",
+        "edicao",
+        "data",
+        "arquivo",
+        "pdf",
+        "publico",
+        "api",
+    )
+    strings = []
+    for candidate in re.findall(r"[\"']([^\"']{1,400})[\"']", text):
+        compact = " ".join(unescape(candidate).split())
+        lower = compact.lower()
+        if any(keyword in lower for keyword in keywords):
+            strings.append(compact)
+
+    print(f"{label}_BEGIN")
+    for item in _unique(strings)[:250]:
+        print(f"{source_url} :: {item}")
+    print(f"{label}_END")
+    return _unique(strings)
+
+
+def _discover_chunk_urls(index_url: str, index_text: str) -> list[str]:
+    chunks: list[str] = []
+    for match in re.findall(r"(?:\./)?(?:js|assets)/[A-Za-z0-9_.-]+\.js", index_text):
+        url = urljoin(index_url, match.removeprefix("./"))
+        if _allowed_probe_host(url):
+            chunks.append(url)
+    return _unique(chunks)
+
+
 def main() -> int:
     configure_system_trust_store()
     print(f"PORTAL: {BASE_URL}")
+    print(f"API_BASE_HINT: {API_BASE_URL}")
 
     try:
         response = _fetch(BASE_URL)
     except Exception as exc:
-        print(f"STATUS: ERROR")
+        print("STATUS: ERROR")
         print(f"ERROR_TYPE: {type(exc).__name__}")
         print(f"ERROR: {exc}")
         return 1
@@ -61,99 +104,99 @@ def main() -> int:
     title = " ".join(unescape(title_match.group(1)).split()) if title_match else ""
     print(f"TITLE: {title}")
 
-    hrefs = [
-        urljoin(response.url, unescape(value))
-        for value in re.findall(r"href\s*=\s*[\"']([^\"']+)[\"']", html, flags=re.IGNORECASE)
-    ]
-    scripts = [
-        urljoin(response.url, unescape(value))
-        for value in re.findall(r"src\s*=\s*[\"']([^\"']+\.js(?:\?[^\"']*)?)[\"']", html, flags=re.IGNORECASE)
-    ]
-    forms = [
-        urljoin(response.url, unescape(value or ""))
-        for value in re.findall(r"<form\b[^>]*action\s*=\s*[\"']([^\"']*)[\"']", html, flags=re.IGNORECASE)
-    ]
-
-    official_links = _unique([url for url in hrefs if _same_official_host(url)])
-    official_scripts = _unique([url for url in scripts if _same_official_host(url)])
-    official_forms = _unique([url for url in forms if _same_official_host(url)])
-
-    interesting_patterns = (
-        "diario",
-        "arquivo",
-        "pesquis",
-        "busca",
-        "edicao",
-        "public",
-        "calend",
-        "ajax",
-        "api",
+    scripts = _unique(
+        [
+            urljoin(response.url, unescape(value))
+            for value in re.findall(
+                r"src\s*=\s*[\"']([^\"']+\.js(?:\?[^\"']*)?)[\"']",
+                html,
+                flags=re.IGNORECASE,
+            )
+            if _allowed_probe_host(urljoin(response.url, unescape(value)))
+        ]
     )
-    interesting_links = [
-        url for url in official_links
-        if any(pattern in url.lower() for pattern in interesting_patterns)
-    ]
-    interesting_forms = [
-        url for url in official_forms
-        if any(pattern in url.lower() for pattern in interesting_patterns)
-    ]
 
-    print("INTERESTING_LINKS_BEGIN")
-    for url in interesting_links[:80]:
+    print("ENTRY_SCRIPTS_BEGIN")
+    for url in scripts:
         print(url)
-    print("INTERESTING_LINKS_END")
+    print("ENTRY_SCRIPTS_END")
 
-    print("FORMS_BEGIN")
-    for url in interesting_forms[:40]:
-        print(url)
-    print("FORMS_END")
+    all_chunk_urls: list[str] = []
+    fetched_texts: dict[str, str] = {}
 
-    print("SCRIPTS_BEGIN")
-    for url in official_scripts[:40]:
-        print(url)
-    print("SCRIPTS_END")
-
-    discovered_strings: list[str] = []
-    for script_url in official_scripts[:20]:
+    for script_url in scripts[:20]:
         try:
             script_response = _fetch(script_url)
         except Exception as exc:
             print(f"SCRIPT_ERROR: {script_url} :: {type(exc).__name__}: {exc}")
             continue
+        fetched_texts[script_url] = script_response.text
+        all_chunk_urls.extend(_discover_chunk_urls(script_url, script_response.text))
+        _print_strings("ENTRY_HINTS", script_url, script_response.text)
 
-        text = script_response.text
-        candidates = re.findall(
-            r"[\"']([^\"']*(?:diario|arquivo|pesquis|busca|edicao|public|calend|ajax|api)[^\"']*)[\"']",
+    interesting_chunks = [
+        url
+        for url in _unique(all_chunk_urls)
+        if any(term in url.lower() for term in ("diario", "busca", "docapi"))
+    ]
+
+    print("DISCOVERED_CHUNKS_BEGIN")
+    for url in interesting_chunks:
+        print(url)
+    print("DISCOVERED_CHUNKS_END")
+
+    api_route_hints: list[str] = []
+    for chunk_url in interesting_chunks[:20]:
+        try:
+            chunk_response = _fetch(chunk_url)
+        except Exception as exc:
+            print(f"CHUNK_ERROR: {chunk_url} :: {type(exc).__name__}: {exc}")
+            continue
+
+        text = chunk_response.text
+        fetched_texts[chunk_url] = text
+        _print_strings("CHUNK_HINTS", chunk_url, text)
+
+        # Rotas relativas típicas do cliente HTTP. Não executamos nenhuma rota aqui;
+        # apenas mostramos o que o próprio bundle oficial contém.
+        route_candidates = re.findall(
+            r"[\"']((?:/|publico/|diario[^\"']*/)[^\"']{0,180})[\"']",
             text,
             flags=re.IGNORECASE,
         )
-        for candidate in candidates:
-            compact = " ".join(unescape(candidate).split())
-            if compact and len(compact) <= 300:
-                discovered_strings.append(f"{script_url} :: {compact}")
+        for route in route_candidates:
+            compact = " ".join(unescape(route).split())
+            if any(
+                term in compact.lower()
+                for term in ("diario", "materia", "busca", "edicao", "arquivo", "pdf")
+            ):
+                api_route_hints.append(compact)
 
-    print("SCRIPT_ENDPOINT_HINTS_BEGIN")
-    for item in _unique(discovered_strings)[:120]:
-        print(item)
-    print("SCRIPT_ENDPOINT_HINTS_END")
+    print("API_ROUTE_HINTS_BEGIN")
+    for route in _unique(api_route_hints)[:250]:
+        print(route)
+    print("API_ROUTE_HINTS_END")
 
-    pdf_links = [url for url in official_links if "/arquivo/diariooficial/pdf/" in url.lower()]
-    print("PDF_LINKS_BEGIN")
-    for url in pdf_links[:40]:
-        print(url)
-    print("PDF_LINKS_END")
+    # Confirma apenas conectividade da raiz da API; não presume contrato de busca.
+    try:
+        api_response = _fetch(API_BASE_URL)
+        print("API_ROOT_BEGIN")
+        print(f"STATUS: {api_response.status_code}")
+        print(f"FINAL_URL: {api_response.url}")
+        print(f"CONTENT_TYPE: {api_response.headers.get('content-type', '')}")
+        print(f"BODY_PREVIEW: {' '.join(api_response.text.split())[:1000]}")
+        print("API_ROOT_END")
+    except Exception as exc:
+        print("API_ROOT_BEGIN")
+        print(f"ERROR_TYPE: {type(exc).__name__}")
+        print(f"ERROR: {exc}")
+        print("API_ROOT_END")
 
-    visual_links = [url for url in official_links if "/diario-oficial/visualizar/" in url.lower()]
-    print("VISUAL_LINKS_BEGIN")
-    for url in visual_links[:40]:
-        print(url)
-    print("VISUAL_LINKS_END")
-
-    if interesting_links or interesting_forms or discovered_strings or pdf_links or visual_links:
-        print("PROBE_RESULT: STRUCTURE_HINTS_FOUND")
+    if interesting_chunks or api_route_hints:
+        print("PROBE_RESULT: API_STRUCTURE_HINTS_FOUND")
         return 0
 
-    print("PROBE_RESULT: NO_STRUCTURE_HINTS_FOUND")
+    print("PROBE_RESULT: API_STRUCTURE_NOT_RESOLVED")
     return 2
 
 
