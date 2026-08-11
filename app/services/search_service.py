@@ -10,6 +10,7 @@ from app.database.repositories.search_repository import SearchRepository
 from app.parsers.pdf_parser import PDFParser
 from app.services.candidate_discovery import discover_candidates
 from app.services.classification_service import ClassificationService
+from app.services.found_name_extractor import extract_found_name
 from app.services.name_matching_service import NameMatchingService
 from app.utils.names import normalize_name
 
@@ -327,16 +328,24 @@ class SearchService:
                 original_url=source_url,
                 category=category,
             )
+            found_name = extract_found_name(excerpt, person_name)
+            normalized_found_name = normalize_name(found_name)
+            match_type, similarity = self._name_matching.match(person_name, found_name)
+            if match_type == "NO_MATCH":
+                found_name = person_name
+                normalized_found_name = normalized_person
+                match_type = "NORMALIZED"
+                similarity = 1.0
 
             result = self._repository.save_result(
                 search_id=search_id,
                 person_name=person_name,
                 source_code=source_code,
                 original_name=person_name,
-                found_name=person_name,
-                normalized_found_name=normalized_person,
-                match_type="NORMALIZED",
-                similarity=1.0,
+                found_name=found_name,
+                normalized_found_name=normalized_found_name,
+                match_type=match_type,
+                similarity=similarity,
                 category=category,
                 act_effect=act_effect,
                 publication_date=metadata.get("publication_date"),
