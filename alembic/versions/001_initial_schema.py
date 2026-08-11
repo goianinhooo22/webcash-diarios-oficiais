@@ -28,6 +28,7 @@ def upgrade() -> None:
         "editions",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("source_id", sa.String(), nullable=False),
+        sa.Column("external_id", sa.String(), nullable=False),
         sa.Column("edition_number", sa.String(), nullable=False),
         sa.Column("publication_date", sa.DateTime(), nullable=True),
         sa.Column("original_url", sa.String(), nullable=True),
@@ -39,6 +40,7 @@ def upgrade() -> None:
         sa.Column("processing_status", sa.String(), nullable=True),
         sa.ForeignKeyConstraint(["source_id"], ["sources.id"]),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("source_id", "external_id", name="uq_editions_source_external"),
     )
     op.create_table(
         "publications",
