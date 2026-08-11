@@ -2,14 +2,13 @@ from app.adapters.registry import (
     category_allowed_for_scope,
     get_adapter,
     get_physical_source_id,
+    get_registered_scope_codes,
     get_scope_info,
-    list_sources,
 )
 
 
-def test_list_sources_returns_palmas_pref_and_prev_scopes() -> None:
-    sources = list_sources()
-    codes = {str(source["code"]) for source in sources}
+def test_registered_scopes_include_palmas_pref_and_prev() -> None:
+    codes = set(get_registered_scope_codes())
 
     assert "PALMAS_PREF" in codes
     assert "PALMAS_PREV" in codes
