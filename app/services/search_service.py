@@ -4,7 +4,13 @@ from typing import Any
 
 import requests
 
-from app.adapters.registry import get_adapter, get_enabled_adapter_codes
+from app.adapters.registry import (
+    category_allowed_for_scope,
+    get_adapter,
+    get_enabled_adapter_codes,
+    get_physical_source_id,
+    get_scope_info,
+)
 from app.core.exceptions import SourceStructureChangedError
 from app.database.repositories.search_repository import SearchRepository
 from app.parsers.pdf_parser import PDFParser
@@ -38,9 +44,17 @@ class SearchService:
         if start_date > end_date:
             raise ValueError("start_date must not be after end_date")
 
+        ensured_physical_sources: set[str] = set()
         for source_code in sources:
-            adapter = get_adapter(source_code)
-            self._repository.ensure_source(adapter.get_source_info())
+            # SearchSource aponta para o escopo lógico (PREF/PREV).
+            self._repository.ensure_source(get_scope_info(source_code))
+
+            # Edition aponta para a fonte física do Diário.
+            physical_source_id = get_physical_source_id(source_code)
+            if physical_source_id not in ensured_physical_sources:
+                adapter = get_adapter(source_code)
+                self._repository.ensure_source(adapter.get_source_info())
+                ensured_physical_sources.add(physical_source_id)
 
         search = self._repository.create_search(
             names=names,
@@ -197,10 +211,16 @@ class SearchService:
         edition_keys: set[str] = set()
         source_statuses: list[str] = []
 
+        # Cache válido apenas durante esta pesquisa. A chave física impede que PREF e
+        # PREV consultem/baixem/processem o mesmo Diário duas vezes.
+        discovery_cache: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]] = {}
+
         self._repository.update_search(search.id, status="RUNNING", progress_percentage=0)
 
         for source_code in sources:
             adapter = get_adapter(source_code)
+            physical_source_id = get_physical_source_id(source_code)
             self._repository.update_search_source(search.id, source_code, status="RUNNING")
 
             source_successes = 0
@@ -211,14 +231,22 @@ class SearchService:
             for name in names:
                 task_had_failure = False
                 task_had_success = False
+                discovery_key = (
+                    physical_source_id,
+                    normalize_name(name),
+                    start_date.date().isoformat(),
+                    end_date.date().isoformat(),
+                )
                 try:
-                    raw_results = discover_candidates(adapter, name, start_date, end_date)
+                    if discovery_key not in discovery_cache:
+                        discovery_cache[discovery_key] = discover_candidates(adapter, name, start_date, end_date)
+                    raw_results = discovery_cache[discovery_key]
                     task_had_success = True
 
                     for raw_result in raw_results:
                         external_id = str(raw_result.get("edition_id") or "")
                         if external_id:
-                            edition_keys.add(f"{source_code}:{external_id}")
+                            edition_keys.add(f"{physical_source_id}:{external_id}")
                         try:
                             total_results += self._process_candidate(
                                 search_id=search.id,
@@ -226,6 +254,7 @@ class SearchService:
                                 source_code=source_code,
                                 adapter=adapter,
                                 raw_result=raw_result,
+                                edition_cache=edition_cache,
                             )
                         except Exception as exc:
                             task_had_failure = True
@@ -291,21 +320,26 @@ class SearchService:
         source_code: str,
         adapter: Any,
         raw_result: dict[str, object],
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]],
     ) -> int:
         metadata = adapter.normalize_metadata(raw_result)
         external_edition_id = metadata.get("edition_id")
         if not external_edition_id:
             raise SourceStructureChangedError("Resultado sem identificador de edição")
 
+        physical_source_id = get_physical_source_id(source_code)
         self._repository.ensure_source(adapter.get_source_info())
-        edition = self._repository.ensure_edition(source_code, metadata)
+        edition = self._repository.ensure_edition(physical_source_id, metadata)
 
-        pdf_bytes = adapter.download_edition(str(external_edition_id))
-        pages = self._pdf_parser.extract_pages(pdf_bytes)
-        if not any(str(page.get("text") or "").strip() for page in pages):
-            raise ValueError("OCR_REQUIRED")
+        cache_key = edition.id
+        if cache_key not in edition_cache:
+            pdf_bytes = adapter.download_edition(str(external_edition_id))
+            pages = self._pdf_parser.extract_pages(pdf_bytes)
+            if not any(str(page.get("text") or "").strip() for page in pages):
+                raise ValueError("OCR_REQUIRED")
+            edition_cache[cache_key] = (pages, hashlib.sha256(pdf_bytes).hexdigest())
 
-        file_hash = hashlib.sha256(pdf_bytes).hexdigest()
+        pages, file_hash = edition_cache[cache_key]
         saved_count = 0
         normalized_person = normalize_name(person_name)
 
@@ -317,6 +351,8 @@ class SearchService:
 
             category, act_effect = self._classification.classify_with_effect(excerpt)
             if not self._classification.is_relevant(category):
+                continue
+            if not category_allowed_for_scope(source_code, category):
                 continue
 
             page_number = str(page.get("page") or "")
