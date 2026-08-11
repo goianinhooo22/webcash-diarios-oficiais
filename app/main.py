@@ -3,10 +3,12 @@ from fastapi import FastAPI
 from app.api.routes import admin, ai, persons, publications, results, searches, sources
 from app.core.config import settings
 from app.core.logging import configure_logging
+from app.core.tls import configure_system_trust_store
 
 configure_logging()
+configure_system_trust_store()
 
-app = FastAPI(title="Diários Oficiais Search", version="0.2.0")
+app = FastAPI(title="Diários Oficiais Search", version="0.2.1")
 
 app.include_router(searches.router, prefix="/api")
 app.include_router(sources.router, prefix="/api")
@@ -24,4 +26,5 @@ def health_check() -> dict[str, object]:
         "app": "diarios-oficiais-search",
         "environment": settings.environment,
         "database_migrations": "alembic",
+        "tls_trust_store": "system",
     }
