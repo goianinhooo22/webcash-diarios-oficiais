@@ -12,6 +12,7 @@ from app.core.security import validate_url
         "https://doe.to.gov.br/diario/5749/download",
         "https://diariooficial.araguaina.to.gov.br/",
         "https://diariooficial.araguaina.to.gov.br/Arquivo/DiarioOficial/pdf/2706.pdf",
+        "https://api-araguaina.barcodigital.com.br/api/",
     ],
 )
 def test_validate_url_accepts_only_known_official_hosts(url: str) -> None:
@@ -25,6 +26,7 @@ def test_validate_url_accepts_only_known_official_hosts(url: str) -> None:
         "https://diariooficial.to.gov.br.evil.example/arquivo.pdf",
         "https://doe.to.gov.br.evil.example/diario/1/download",
         "https://diariooficial.araguaina.to.gov.br.evil.example/arquivo.pdf",
+        "https://api-araguaina.barcodigital.com.br.evil.example/api/",
     ],
 )
 def test_validate_url_rejects_hosts_outside_allowlist(url: str) -> None:
