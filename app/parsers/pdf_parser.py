@@ -1,8 +1,29 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+import fitz
 
 
 class PDFParser:
-    def extract_text(self, file_path: str | Path) -> str:
-        return f"Texto extraído de {file_path}"
+    def extract_pages(self, source: str | Path | bytes) -> list[dict[str, Any]]:
+        if isinstance(source, bytes):
+            document = fitz.open(stream=source, filetype="pdf")
+        else:
+            document = fitz.open(str(source))
+
+        try:
+            pages: list[dict[str, Any]] = []
+            for index, page in enumerate(document, start=1):
+                text = page.get_text("text") or ""
+                pages.append({"page": index, "text": text})
+            return pages
+        finally:
+            document.close()
+
+    def extract_text(self, source: str | Path | bytes) -> str:
+        return "\n\n".join(page["text"] for page in self.extract_pages(source)).strip()
+
+    def requires_ocr(self, source: str | Path | bytes) -> bool:
+        return not any(page["text"].strip() for page in self.extract_pages(source))
