@@ -34,6 +34,10 @@ class SearchService:
         if start_date > end_date:
             raise ValueError("start_date must not be after end_date")
 
+        for source_code in sources:
+            adapter = get_adapter(source_code)
+            self._repository.ensure_source(adapter.get_source_info())
+
         search = self._repository.create_search(
             names=names,
             start_date=start_date,
@@ -48,6 +52,21 @@ class SearchService:
 
     def list_searches(self) -> list[Any]:
         return self._repository.list_searches()
+
+    def get_search(self, search_id: str) -> Any:
+        return self._repository.get_search(search_id)
+
+    def list_results(self, search_id: str) -> list[Any]:
+        return self._repository.list_results(search_id)
+
+    def get_result(self, result_id: str) -> Any:
+        return self._repository.get_result(result_id)
+
+    def get_publication(self, publication_id: str) -> Any:
+        return self._repository.get_publication(publication_id)
+
+    def review_result(self, result_id: str, review_status: str) -> Any:
+        return self._repository.review_result(result_id, review_status)
 
     def get_person_timeline(self, person_id: str) -> list[dict[str, Any]]:
         return self._repository.get_person_timeline(person_id)
@@ -186,6 +205,9 @@ class SearchService:
         edition_id = metadata.get("edition_id")
         if not edition_id:
             raise SourceStructureChangedError("Resultado sem identificador de edição")
+
+        self._repository.ensure_source(adapter.get_source_info())
+        self._repository.ensure_edition(source_code, metadata)
 
         pdf_bytes = adapter.download_edition(str(edition_id))
         pages = self._pdf_parser.extract_pages(pdf_bytes)
