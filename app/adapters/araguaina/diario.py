@@ -15,6 +15,7 @@ from app.core.tls import configure_system_trust_store
 
 class AraguainaDiarioAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.araguaina.to.gov.br"
+    public_files_base_url = "https://araguaina.to.gov.br"
     api_base_url = "https://api-araguaina.barcodigital.com.br/api"
     search_path = "/publico/site-institucional/busca"
     user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
@@ -71,9 +72,6 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         end_date: str,
         html_text: str | None = None,
     ) -> list[dict[str, object]]:
-        # O frontend público expõe busca por termo, mas ainda não foi confirmado um
-        # endpoint oficial de listagem integral por intervalo. Não simulamos uma
-        # listagem incompleta, pois isso poderia produzir falso negativo.
         raise SourceStructureChangedError(
             "Araguaína ainda não possui contrato validado para listar todas as edições por período"
         )
@@ -85,20 +83,15 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         }
 
     def download_edition(self, edition_id: str) -> bytes:
-        # SearchService normalmente recebe o ID extraído da própria URL do PDF.
-        # Enquanto o portal não tiver o contrato de detalhe formalmente validado,
-        # aceitamos apenas IDs numéricos na rota pública de arquivos já observada.
-        text_id = str(edition_id).strip()
-        if not text_id.isdigit():
-            raise ValueError("Invalid Araguaína diary file id")
-        url = f"{self.base_url}/Arquivo/DiarioOficial/pdf/{text_id}.pdf"
-        return self._download_pdf(url)
+        raise SourceStructureChangedError(
+            "Araguaína exige o file_url oficial retornado pela API para baixar a edição"
+        )
+
+    def download_edition_url(self, file_url: str) -> bytes:
+        return self._download_pdf(file_url)
 
     def extract_publication_urls(self, edition_id: str) -> list[str]:
-        text_id = str(edition_id).strip()
-        if not text_id.isdigit():
-            return []
-        return [f"{self.base_url}/Arquivo/DiarioOficial/pdf/{text_id}.pdf"]
+        return []
 
     def search_remote(
         self,
@@ -107,11 +100,10 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         end_date: str,
         html_text: str | None = None,
     ) -> list[dict[str, object]]:
-        payload: Any
         if html_text is not None:
             raise SourceStructureChangedError("Fixture HTML não é suportada pelo adapter JSON de Araguaína")
-        payload = self._request_json(self._build_search_url(query))
 
+        payload = self._request_json(self._build_search_url(query))
         if not isinstance(payload, dict) or "diarios" not in payload:
             raise SourceStructureChangedError("Resposta da busca de Araguaína sem bloco 'diarios'")
 
@@ -168,28 +160,27 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
             return None
 
         file_url = self._extract_file_url(item)
-        edition_id = self._extract_file_id(item, file_url)
-        if not file_url or not edition_id:
+        if not file_url:
             return None
 
-        detail_id = self._first_value(item, "id", "uuid")
-        original_url = (
-            f"{self.base_url}/diario-oficial/detalhe/{detail_id}"
-            if detail_id is not None
-            else self.base_url
-        )
+        entry_id = self._first_value(item, "id", "uuid")
+        if entry_id is None:
+            return None
 
+        detail_url = f"{self.base_url}/diario-oficial/detalhe/{entry_id}"
         return {
             "edition_number": str(edition_number).strip(),
             "publication_date": publication_date,
-            "edition_id": str(edition_id),
-            "original_url": original_url,
+            # O ID estável da entrada retornada pela API, não o nome do arquivo PDF.
+            "edition_id": str(entry_id),
+            "original_url": detail_url,
             "file_url": file_url,
         }
 
     def _extract_file_url(self, item: dict[str, Any]) -> str | None:
         direct = self._first_value(
             item,
+            "url",
             "arquivo",
             "arquivo_url",
             "url_arquivo",
@@ -208,31 +199,25 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
                     candidates.append(value)
 
         for key, value in item.items():
-            if isinstance(value, str) and any(term in key.lower() for term in ("arquivo", "pdf")):
+            if isinstance(value, str) and any(term in key.lower() for term in ("arquivo", "pdf", "url")):
                 candidates.append(value)
 
         for candidate in candidates:
             candidate = candidate.strip()
             if not candidate:
                 continue
-            absolute = urljoin(f"{self.base_url}/", candidate)
+            if candidate.startswith("//"):
+                absolute = f"https:{candidate}"
+            elif candidate.startswith(("http://", "https://")):
+                absolute = candidate
+            elif candidate.startswith("araguaina.to.gov.br/"):
+                absolute = f"https://{candidate}"
+            else:
+                absolute = urljoin(f"{self.public_files_base_url}/", candidate)
+
             host = (urlparse(absolute).hostname or "").lower()
-            if host == "diariooficial.araguaina.to.gov.br" and ".pdf" in absolute.lower():
+            if host in {"araguaina.to.gov.br", "diariooficial.araguaina.to.gov.br"} and ".pdf" in absolute.lower():
                 return absolute
-        return None
-
-    @staticmethod
-    def _extract_file_id(item: dict[str, Any], file_url: str | None) -> str | None:
-        for key in ("arquivo_id", "diario_arquivo_id", "file_id"):
-            value = item.get(key)
-            if value is not None and str(value).strip().isdigit():
-                return str(value).strip()
-
-        if file_url:
-            filename = urlparse(file_url).path.rsplit("/", 1)[-1]
-            stem = filename.rsplit(".", 1)[0]
-            if stem.isdigit():
-                return stem
         return None
 
     @staticmethod
