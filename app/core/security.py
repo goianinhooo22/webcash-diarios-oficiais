@@ -1,14 +1,21 @@
 from urllib.parse import urlparse
 
 
-ALLOWED_HOSTS = {"diariooficial.palmas.to.gov.br", "www.palmas.to.gov.br"}
+ALLOWED_HOSTS = {
+    "diariooficial.palmas.to.gov.br",
+    "www.palmas.to.gov.br",
+    "diariooficial.to.gov.br",
+    "doe.to.gov.br",
+}
 
 
 def validate_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("URL inválida")
-    if parsed.netloc not in ALLOWED_HOSTS:
+
+    hostname = (parsed.hostname or "").lower()
+    if hostname not in ALLOWED_HOSTS:
         raise ValueError("Host não permitido")
     return url
 
