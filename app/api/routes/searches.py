@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.services.coverage_service import build_coverage_summary, resolve_requested_sources
 from app.services.search_service import SearchService
 
 router = APIRouter(prefix="/searches", tags=["searches"])
@@ -21,6 +22,7 @@ class SearchCreateRequest(BaseModel):
     start_date: date
     end_date: date
     sources: list[str] | None = None
+    unknown_convenio: bool = False
     event_categories: list[str] | None = None
 
     @property
@@ -84,12 +86,6 @@ _MOJIBAKE_MARKERS = ("Ã", "Â", "â€", "â€™", "â€œ", "â€")
 
 
 def _repair_mojibake(value: str) -> str:
-    """Corrige somente textos que apresentam sinais claros de UTF-8 mal decodificado.
-
-    O texto persistido no banco não é alterado; a correção existe apenas no arquivo
-    de exportação. Se a conversão não for possível ou não melhorar o texto, o valor
-    original é preservado.
-    """
     if not any(marker in value for marker in _MOJIBAKE_MARKERS):
         return value
 
@@ -161,15 +157,34 @@ def create_search(payload: SearchCreateRequest) -> dict[str, object]:
     if not payload.resolved_names:
         raise HTTPException(status_code=400, detail="At least one name is required")
 
+    try:
+        resolved_sources, coverage_mode = resolve_requested_sources(
+            unknown_convenio=payload.unknown_convenio,
+            sources=payload.sources,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    effective_payload = payload.model_copy(update={"sources": resolved_sources})
     service = SearchService()
     try:
-        search = service.create_search(payload, run_processing=True)
+        search = service.create_search(effective_payload, run_processing=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     data = _serialize_search(search)
     data["sources"] = [_serialize_source(item) for item in service.get_search_sources(str(search.id))]
-    data["message"] = "Pesquisa registrada e processada com as fontes habilitadas."
+    data["coverage"] = build_coverage_summary(
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        searched_sources=resolved_sources,
+        mode=coverage_mode,
+    )
+    data["message"] = (
+        "Pesquisa registrada e processada nos convênios implementados e habilitados."
+        if payload.unknown_convenio
+        else "Pesquisa registrada e processada com as fontes habilitadas."
+    )
     return data
 
 
