@@ -15,6 +15,18 @@ def test_exoneration_at_request_effect() -> None:
     )
 
 
+def test_spaced_exoneration_verb_from_official_gazette_is_recognized() -> None:
+    service = ClassificationService()
+    text = "resolve E X O N E R A R JOSÉ DHONATA DA SILVA de suas funções"
+    assert service.classify(text) == "EXONERATION"
+
+
+def test_spaced_retirement_verb_from_official_gazette_is_recognized() -> None:
+    service = ClassificationService()
+    text = "resolve A P O S E N T A R MARIA DA SILVA no cargo efetivo"
+    assert service.classify(text) == "RETIREMENT"
+
+
 def test_dismissal_is_distinct() -> None:
     service = ClassificationService()
     assert service.classify("Aplicar pena de demissão ao servidor") == "DISMISSAL"
