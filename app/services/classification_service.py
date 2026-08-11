@@ -60,10 +60,9 @@ class ClassificationService:
         has_state_target = any(term in normalized for term in state_targets)
         has_municipality_context = any(term in normalized for term in municipality_signals)
 
-        if has_movement_action and has_state_target:
-            return "MUNICIPAL_TO_STATE"
-
         if has_movement_action and has_state_target and has_municipality_context:
+            return "MUNICIPAL_TO_STATE"
+        if has_movement_action and has_state_target:
             return "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT"
 
         if any(term in normalized for term in ["REQUISICAO", "REQUISITADO", "REQUISITADA"]):
