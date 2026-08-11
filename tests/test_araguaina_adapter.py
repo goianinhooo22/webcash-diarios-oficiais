@@ -17,45 +17,44 @@ def test_source_info_uses_single_physical_araguaina_diary() -> None:
     assert info["entity_type"] == "DIARY"
 
 
-def test_search_remote_reads_diarios_and_filters_requested_period(monkeypatch) -> None:
+def test_search_remote_reads_real_api_shape_and_filters_requested_period(monkeypatch) -> None:
     adapter = AraguainaDiarioAdapter()
-
     payload = {
         "geral": [],
         "diarios": [
             {
-                "id": 900,
-                "edicao": 3557,
-                "data_publicacao": "23/07/2026",
-                "arquivo": "/Arquivo/DiarioOficial/pdf/2706.pdf",
+                "id": 6634,
+                "edicao": "3569",
+                "data": "2026-08-10",
+                "tipo_edicao_id": 1,
+                "url": "araguaina.to.gov.br/diarios/2026/3569/edicao-n-3569-de-10-08-2026.pdf",
+                "visualizacoes": 337,
             },
             {
-                "id": 901,
-                "edicao": 3558,
-                "data_publicacao": "24/07/2026",
-                "arquivo": "/Arquivo/DiarioOficial/pdf/2707.pdf",
+                "id": 6633,
+                "edicao": "3568",
+                "data": "2026-08-07",
+                "tipo_edicao_id": 1,
+                "url": "araguaina.to.gov.br/diarios/2026/3568/edicao-n-3568-de-07-08-2026.pdf",
+                "visualizacoes": 175,
             },
         ],
     }
-
     monkeypatch.setattr(adapter, "_request_json", lambda url: payload)
 
-    results = adapter.search_remote(
-        "SERVIDOR TESTE",
-        "23/07/2026",
-        "23/07/2026",
-    )
+    results = adapter.search_remote("SERVIDOR TESTE", "2026-08-10", "2026-08-10")
 
     assert len(results) == 1
-    assert results[0]["edition_number"] == "3557"
-    assert results[0]["edition_id"] == "2706"
-    assert results[0]["publication_date"] == datetime(2026, 7, 23)
+    assert results[0]["edition_number"] == "3569"
+    assert results[0]["publication_date"] == datetime(2026, 8, 10)
     assert results[0]["file_url"] == (
-        "https://diariooficial.araguaina.to.gov.br/Arquivo/DiarioOficial/pdf/2706.pdf"
+        "https://araguaina.to.gov.br/diarios/2026/3569/edicao-n-3569-de-10-08-2026.pdf"
     )
+    assert results[0]["edition_id"] == results[0]["file_url"]
+    assert results[0]["source_record_id"] == "6634"
 
 
-def test_search_remote_accepts_iso_timestamp_and_nested_pdf_url(monkeypatch) -> None:
+def test_search_remote_keeps_compatibility_with_nested_pdf_url(monkeypatch) -> None:
     adapter = AraguainaDiarioAdapter()
     payload = {
         "diarios": [
@@ -75,7 +74,9 @@ def test_search_remote_accepts_iso_timestamp_and_nested_pdf_url(monkeypatch) -> 
 
     assert len(results) == 1
     assert results[0]["edition_number"] == "3557"
-    assert results[0]["edition_id"] == "2706"
+    assert results[0]["edition_id"] == (
+        "https://diariooficial.araguaina.to.gov.br/Arquivo/DiarioOficial/pdf/2706.pdf"
+    )
 
 
 def test_search_remote_rejects_changed_api_structure(monkeypatch) -> None:
@@ -88,17 +89,26 @@ def test_search_remote_rejects_changed_api_structure(monkeypatch) -> None:
 
 def test_search_remote_ignores_diary_without_provable_pdf() -> None:
     adapter = AraguainaDiarioAdapter()
-
     parsed = adapter._parse_diario_item(
         {
             "id": 1,
             "edicao": 3557,
-            "data_publicacao": "23/07/2026",
+            "data": "2026-07-23",
             "titulo": "Diário Oficial",
         }
     )
-
     assert parsed is None
+
+
+def test_download_edition_uses_only_official_pdf_url(monkeypatch) -> None:
+    adapter = AraguainaDiarioAdapter()
+    official_url = "https://araguaina.to.gov.br/diarios/2026/3569/edicao-n-3569-de-10-08-2026.pdf"
+    monkeypatch.setattr(adapter, "_download_pdf", lambda url: b"%PDF-real" if url == official_url else b"")
+
+    assert adapter.download_edition(official_url) == b"%PDF-real"
+
+    with pytest.raises(ValueError, match="Invalid Araguaína diary PDF URL"):
+        adapter.download_edition("https://example.com/3569.pdf")
 
 
 def test_list_editions_fails_explicitly_until_period_contract_is_validated() -> None:
