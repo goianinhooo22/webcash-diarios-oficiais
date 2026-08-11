@@ -48,10 +48,14 @@ def test_search_remote_reads_real_api_shape_and_filters_requested_period(monkeyp
     assert results[0]["edition_number"] == "3569"
     assert results[0]["publication_date"] == datetime(2026, 8, 10)
     assert results[0]["file_url"] == (
-        "https://araguaina.to.gov.br/diarios/2026/3569/edicao-n-3569-de-10-08-2026.pdf"
+        "https://api-araguaina.barcodigital.com.br/arquivo/"
+        "araguaina.to.gov.br/diarios/2026/3569/edicao-n-3569-de-10-08-2026.pdf"
     )
     assert results[0]["edition_id"] == results[0]["file_url"]
     assert results[0]["source_record_id"] == "6634"
+    assert results[0]["original_url"] == (
+        "https://diariooficial.araguaina.to.gov.br/diario-oficial/visualizar/3569?id=6634"
+    )
 
 
 def test_search_remote_keeps_compatibility_with_nested_pdf_url(monkeypatch) -> None:
@@ -100,9 +104,12 @@ def test_search_remote_ignores_diary_without_provable_pdf() -> None:
     assert parsed is None
 
 
-def test_download_edition_uses_only_official_pdf_url(monkeypatch) -> None:
+def test_download_edition_uses_storage_url_from_frontend(monkeypatch) -> None:
     adapter = AraguainaDiarioAdapter()
-    official_url = "https://araguaina.to.gov.br/diarios/2026/3569/edicao-n-3569-de-10-08-2026.pdf"
+    official_url = (
+        "https://api-araguaina.barcodigital.com.br/arquivo/"
+        "araguaina.to.gov.br/diarios/2026/3569/edicao-n-3569-de-10-08-2026.pdf"
+    )
     monkeypatch.setattr(adapter, "_download_pdf", lambda url: b"%PDF-real" if url == official_url else b"")
 
     assert adapter.download_edition(official_url) == b"%PDF-real"
