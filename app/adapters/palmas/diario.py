@@ -11,13 +11,14 @@ from app.adapters.base import BaseDiarioAdapter
 from app.core.config import settings
 from app.core.exceptions import SourceStructureChangedError
 from app.core.security import validate_url
+from app.core.tls import configure_system_trust_store
 
 
 class PalmasAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.palmas.to.gov.br"
     search_path = "/resultado-pesquisa/"
     download_path_template = "/download/diario/{edition_id}/"
-    user_agent = "WebCash-DiariosOficiais/0.1 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
 
     NO_RESULTS_PATTERNS = (
         r"nenhum\s+registro\s+encontrado",
@@ -54,6 +55,7 @@ class PalmasAdapter(BaseDiarioAdapter):
                 "consecutive_failures": 0,
                 "response_time": round(elapsed_ms, 2),
                 "structure_valid": True,
+                "tls_verification": "system_trust_store",
             }
         except requests.RequestException as exc:
             return {
@@ -64,6 +66,7 @@ class PalmasAdapter(BaseDiarioAdapter):
                 "consecutive_failures": 1,
                 "response_time": None,
                 "structure_valid": False,
+                "tls_verification": "system_trust_store",
             }
 
     def validate_connection(self) -> bool:
@@ -85,6 +88,7 @@ class PalmasAdapter(BaseDiarioAdapter):
         return {"id": edition_id, "download_url": self._build_download_url(edition_id)}
 
     def download_edition(self, edition_id: str) -> bytes:
+        configure_system_trust_store()
         url = self._build_download_url(edition_id)
         response = requests.get(
             validate_url(url),
@@ -183,6 +187,7 @@ class PalmasAdapter(BaseDiarioAdapter):
         return f"{self.base_url}{self.download_path_template.format(edition_id=quote(str(edition_id)))}"
 
     def _fetch_url(self, url: str) -> str:
+        configure_system_trust_store()
         response = requests.get(
             validate_url(url),
             headers={"User-Agent": self.user_agent},
