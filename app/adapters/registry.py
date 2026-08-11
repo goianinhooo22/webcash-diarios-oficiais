@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Type
 
+from app.adapters.araguaina.diario import AraguainaDiarioAdapter
 from app.adapters.base import BaseDiarioAdapter
 from app.adapters.palmas.diario import PalmasAdapter
 from app.adapters.tocantins.diario import TocantinsDOEAdapter
@@ -67,23 +68,34 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         adapter_class=TocantinsDOEAdapter,
         relevant_categories=PREVIDENCIARY_CATEGORIES,
     ),
+    "ARAGUAINA_PREF": SearchScope(
+        code="ARAGUAINA_PREF",
+        name="Prefeitura de Araguaína",
+        entity_type="PREF",
+        physical_source_id="ARAGUAINA_DIARIO",
+        adapter_class=AraguainaDiarioAdapter,
+        relevant_categories=FUNCTIONAL_CATEGORIES,
+    ),
+    "ARAGUAINA_PREV": SearchScope(
+        code="ARAGUAINA_PREV",
+        name="IMPAR - Instituto de Previdência e Assistência dos Servidores de Araguaína",
+        entity_type="PREV",
+        physical_source_id="ARAGUAINA_DIARIO",
+        adapter_class=AraguainaDiarioAdapter,
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
 }
 
-# Compatibilidade interna: os códigos pesquisáveis continuam sendo tratados como
-# adapters pelo restante da aplicação, mas vários escopos podem apontar para a
-# mesma fonte física.
 SOURCE_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
     code: scope.adapter_class for code, scope in SEARCH_SCOPES.items()
 }
 
 
 def get_registered_scope_codes() -> list[str]:
-    """Lista todos os escopos existentes no código, independentemente do ambiente."""
     return list(SEARCH_SCOPES.keys())
 
 
 def get_enabled_adapter_codes() -> list[str]:
-    """Lista apenas os escopos habilitados pela configuração atual do ambiente."""
     return [code for code in settings.enabled_source_codes if code in SEARCH_SCOPES]
 
 
@@ -131,10 +143,8 @@ def get_scope_info(source_code: str) -> dict[str, object]:
 
 
 def list_registered_sources() -> list[dict[str, object]]:
-    """Lista todos os escopos conhecidos pelo sistema, inclusive desabilitados."""
     return [get_scope_info(code) for code in get_registered_scope_codes()]
 
 
 def list_sources() -> list[dict[str, object]]:
-    """Lista apenas os escopos habilitados no ambiente atual."""
     return [get_scope_info(code) for code in get_enabled_adapter_codes()]
