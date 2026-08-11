@@ -10,7 +10,7 @@ load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 
 def _parse_source_codes(value: str | None) -> list[str]:
-    raw_value = value or "PALMAS_PREF"
+    raw_value = value or "PALMAS_PREF,PALMAS_PREV"
     return [code.strip() for code in raw_value.split(",") if code.strip()]
 
 
