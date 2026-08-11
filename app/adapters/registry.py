@@ -5,6 +5,7 @@ from typing import Type
 
 from app.adapters.base import BaseDiarioAdapter
 from app.adapters.palmas.diario import PalmasAdapter
+from app.adapters.tocantins.diario import TocantinsDOEAdapter
 from app.core.config import settings
 
 
@@ -18,7 +19,7 @@ class SearchScope:
     relevant_categories: frozenset[str]
 
 
-PALMAS_FUNCTIONAL_CATEGORIES = frozenset(
+FUNCTIONAL_CATEGORIES = frozenset(
     {
         "EXONERATION",
         "DISMISSAL",
@@ -30,7 +31,7 @@ PALMAS_FUNCTIONAL_CATEGORIES = frozenset(
     }
 )
 
-PALMAS_PREVIDENCIARY_CATEGORIES = frozenset({"RETIREMENT", "PENSION"})
+PREVIDENCIARY_CATEGORIES = frozenset({"RETIREMENT", "PENSION"})
 
 
 SEARCH_SCOPES: dict[str, SearchScope] = {
@@ -40,7 +41,7 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         entity_type="PREF",
         physical_source_id="PALMAS_DIARIO",
         adapter_class=PalmasAdapter,
-        relevant_categories=PALMAS_FUNCTIONAL_CATEGORIES,
+        relevant_categories=FUNCTIONAL_CATEGORIES,
     ),
     "PALMAS_PREV": SearchScope(
         code="PALMAS_PREV",
@@ -48,13 +49,29 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         entity_type="PREV",
         physical_source_id="PALMAS_DIARIO",
         adapter_class=PalmasAdapter,
-        relevant_categories=PALMAS_PREVIDENCIARY_CATEGORIES,
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
+    "TOCANTINS_SECAD": SearchScope(
+        code="TOCANTINS_SECAD",
+        name="Estado do Tocantins - SECAD",
+        entity_type="STATE_ADMIN",
+        physical_source_id="TOCANTINS_DOE",
+        adapter_class=TocantinsDOEAdapter,
+        relevant_categories=FUNCTIONAL_CATEGORIES,
+    ),
+    "TOCANTINS_IGEPREV": SearchScope(
+        code="TOCANTINS_IGEPREV",
+        name="Estado do Tocantins - IGEPREV",
+        entity_type="STATE_PREV",
+        physical_source_id="TOCANTINS_DOE",
+        adapter_class=TocantinsDOEAdapter,
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
     ),
 }
 
 # Compatibilidade interna: os códigos pesquisáveis continuam sendo tratados como
-# adapters pelo restante da aplicação, mas dois escopos podem apontar para o mesmo
-# adapter/fonte física.
+# adapters pelo restante da aplicação, mas vários escopos podem apontar para a
+# mesma fonte física.
 SOURCE_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
     code: scope.adapter_class for code, scope in SEARCH_SCOPES.items()
 }
