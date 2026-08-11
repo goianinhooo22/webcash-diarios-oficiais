@@ -1,7 +1,7 @@
 from datetime import date
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.services.search_service import SearchService
 
@@ -29,6 +29,43 @@ class SearchCreateRequest(BaseModel):
         return []
 
 
+def _serialize_search(search: object) -> dict[str, object]:
+    return {
+        "search_id": getattr(search, "id", None),
+        "status": getattr(search, "status", None),
+        "start_date": getattr(search, "start_date", None),
+        "end_date": getattr(search, "end_date", None),
+        "created_at": getattr(search, "created_at", None),
+        "updated_at": getattr(search, "updated_at", None),
+        "total_sources": getattr(search, "total_sources", 0),
+        "total_editions": getattr(search, "total_editions", 0),
+        "total_results": getattr(search, "total_results", 0),
+        "progress_percentage": getattr(search, "progress_percentage", 0),
+    }
+
+
+def _serialize_result(result: object) -> dict[str, object]:
+    return {
+        "result_id": getattr(result, "id", None),
+        "person_id": getattr(result, "person_id", None),
+        "source_id": getattr(result, "source_id", None),
+        "edition_id": getattr(result, "edition_id", None),
+        "publication_id": getattr(result, "publication_id", None),
+        "original_name": getattr(result, "original_name", None),
+        "found_name": getattr(result, "found_name", None),
+        "match_type": getattr(result, "match_type", None),
+        "similarity": getattr(result, "similarity", None),
+        "category": getattr(result, "category", None),
+        "act_effect": getattr(result, "act_effect", None),
+        "publication_date": getattr(result, "publication_date", None),
+        "page": getattr(result, "page", None),
+        "excerpt": getattr(result, "excerpt", None),
+        "original_url": getattr(result, "original_url", None),
+        "reviewed": getattr(result, "reviewed", False),
+        "review_status": getattr(result, "review_status", None),
+    }
+
+
 @router.post("")
 def create_search(payload: SearchCreateRequest) -> dict[str, object]:
     if not payload.resolved_names:
@@ -38,25 +75,36 @@ def create_search(payload: SearchCreateRequest) -> dict[str, object]:
     try:
         search = service.create_search(payload, run_processing=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return {
-        "search_id": search.id,
-        "status": search.status,
-        "message": "Pesquisa registrada e processada com o adapter de Palmas quando disponível.",
-    }
+    data = _serialize_search(search)
+    data["message"] = "Pesquisa registrada e processada com as fontes habilitadas."
+    return data
 
 
 @router.get("")
 def list_searches() -> list[dict[str, object]]:
     service = SearchService()
-    return [
-        {
-            "search_id": search.id,
-            "status": search.status,
-            "created_at": search.created_at,
-            "total_sources": search.total_sources,
-            "total_results": search.total_results,
-        }
-        for search in service.list_searches()
-    ]
+    return [_serialize_search(search) for search in service.list_searches()]
+
+
+@router.get("/{search_id}")
+def get_search(search_id: str) -> dict[str, object]:
+    service = SearchService()
+    search = service.get_search(search_id)
+    if search is None:
+        raise HTTPException(status_code=404, detail="Search not found")
+    return _serialize_search(search)
+
+
+@router.get("/{search_id}/results")
+def get_search_results(search_id: str) -> dict[str, object]:
+    service = SearchService()
+    search = service.get_search(search_id)
+    if search is None:
+        raise HTTPException(status_code=404, detail="Search not found")
+    results = service.list_results(search_id)
+    return {
+        "search": _serialize_search(search),
+        "results": [_serialize_result(result) for result in results],
+    }
