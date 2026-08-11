@@ -247,6 +247,14 @@ class SearchService:
                 continue
 
             category, act_effect = self._classification.classify_with_effect(excerpt)
+
+            # A ocorrência do nome é apenas uma candidata. Só persiste como resultado
+            # de negócio quando o trecho representa um evento funcional/previdenciário
+            # que interessa à WebCash. Isso elimina ruído de IPTU, listas, tabelas e
+            # demais menções administrativas sem alteração funcional relevante.
+            if not self._classification.is_relevant(category):
+                continue
+
             result = self._repository.save_result(
                 search_id=search_id,
                 person_name=person_name,
@@ -261,7 +269,7 @@ class SearchService:
                 publication_date=metadata.get("publication_date"),
                 page=str(page.get("page") or ""),
                 excerpt=excerpt,
-                original_url=str(metadata.get("original_url") or ""),
+                original_url=str(metadata.get("file_url") or metadata.get("original_url") or ""),
                 edition_id=edition.id,
                 publication_id=None,
             )
