@@ -8,6 +8,7 @@ from app.adapters.registry import get_adapter, get_enabled_adapter_codes
 from app.core.exceptions import SourceStructureChangedError
 from app.database.repositories.search_repository import SearchRepository
 from app.parsers.pdf_parser import PDFParser
+from app.services.candidate_discovery import discover_candidates
 from app.services.classification_service import ClassificationService
 from app.services.name_matching_service import NameMatchingService
 from app.utils.names import normalize_name
@@ -139,11 +140,7 @@ class SearchService:
                 task_had_failure = False
                 task_had_success = False
                 try:
-                    raw_results = adapter.search_remote(
-                        name,
-                        start_date.strftime("%d/%m/%Y"),
-                        end_date.strftime("%d/%m/%Y"),
-                    )
+                    raw_results = discover_candidates(adapter, name, start_date, end_date)
                     task_had_success = True
 
                     for raw_result in raw_results:
@@ -247,11 +244,6 @@ class SearchService:
                 continue
 
             category, act_effect = self._classification.classify_with_effect(excerpt)
-
-            # A ocorrência do nome é apenas uma candidata. Só persiste como resultado
-            # de negócio quando o trecho representa um evento funcional/previdenciário
-            # que interessa à WebCash. Isso elimina ruído de IPTU, listas, tabelas e
-            # demais menções administrativas sem alteração funcional relevante.
             if not self._classification.is_relevant(category):
                 continue
 
