@@ -2,6 +2,8 @@ from datetime import date, datetime
 import hashlib
 from typing import Any
 
+import requests
+
 from app.adapters.registry import get_adapter, get_enabled_adapter_codes
 from app.core.exceptions import SourceStructureChangedError
 from app.database.repositories.search_repository import SearchRepository
@@ -55,6 +57,9 @@ class SearchService:
 
     def get_search(self, search_id: str) -> Any:
         return self._repository.get_search(search_id)
+
+    def get_search_sources(self, search_id: str) -> list[Any]:
+        return self._repository.get_search_sources(search_id)
 
     def list_results(self, search_id: str) -> list[Any]:
         return self._repository.list_results(search_id)
@@ -116,22 +121,35 @@ class SearchService:
         total_tasks = max(1, len(names) * len(sources))
         processed_tasks = 0
         total_results = 0
-        failed_tasks = 0
-        successful_tasks = 0
+        edition_keys: set[str] = set()
+        source_statuses: list[str] = []
 
         self._repository.update_search(search.id, status="RUNNING", progress_percentage=0)
 
-        for name in names:
-            for source_code in sources:
-                task_failed = False
-                adapter = get_adapter(source_code)
+        for source_code in sources:
+            adapter = get_adapter(source_code)
+            self._repository.update_search_source(search.id, source_code, status="RUNNING")
+
+            source_successes = 0
+            source_failures = 0
+            last_error_type: str | None = None
+            last_error_message: str | None = None
+
+            for name in names:
+                task_had_failure = False
+                task_had_success = False
                 try:
                     raw_results = adapter.search_remote(
                         name,
                         start_date.strftime("%d/%m/%Y"),
                         end_date.strftime("%d/%m/%Y"),
                     )
+                    task_had_success = True
+
                     for raw_result in raw_results:
+                        external_id = str(raw_result.get("edition_id") or "")
+                        if external_id:
+                            edition_keys.add(f"{source_code}:{external_id}")
                         try:
                             total_results += self._process_candidate(
                                 search_id=search.id,
@@ -140,30 +158,58 @@ class SearchService:
                                 adapter=adapter,
                                 raw_result=raw_result,
                             )
-                        except (SourceStructureChangedError, ValueError, OSError):
-                            task_failed = True
-                        except Exception:
-                            task_failed = True
-                except Exception:
-                    task_failed = True
+                        except Exception as exc:
+                            task_had_failure = True
+                            last_error_type = self._classify_error(exc)
+                            last_error_message = str(exc)
+                except Exception as exc:
+                    task_had_failure = True
+                    last_error_type = self._classify_error(exc)
+                    last_error_message = str(exc)
 
-                if task_failed:
-                    failed_tasks += 1
-                else:
-                    successful_tasks += 1
+                if task_had_success:
+                    source_successes += 1
+                if task_had_failure:
+                    source_failures += 1
 
                 processed_tasks += 1
                 self._repository.update_search(
                     search.id,
                     status="RUNNING",
+                    total_editions=len(edition_keys),
                     total_results=total_results,
                     progress_percentage=int((processed_tasks / total_tasks) * 100),
                 )
 
-        final_status = "COMPLETED" if failed_tasks == 0 else "FAILED" if successful_tasks == 0 else "PARTIAL"
+            if source_failures == 0:
+                source_status = "COMPLETED"
+                last_error_type = None
+                last_error_message = None
+            elif source_successes == 0:
+                source_status = "FAILED"
+            else:
+                source_status = "PARTIAL"
+
+            self._repository.update_search_source(
+                search.id,
+                source_code,
+                status=source_status,
+                error_type=last_error_type,
+                error_message=last_error_message,
+            )
+            source_statuses.append(source_status)
+
+        if source_statuses and all(status == "COMPLETED" for status in source_statuses):
+            final_status = "COMPLETED"
+        elif source_statuses and all(status == "FAILED" for status in source_statuses):
+            final_status = "FAILED"
+        else:
+            final_status = "PARTIAL"
+
         self._repository.update_search(
             search.id,
             status=final_status,
+            total_editions=len(edition_keys),
             total_results=total_results,
             progress_percentage=100,
         )
@@ -244,6 +290,20 @@ class SearchService:
             if normalized_person in normalize_name(block):
                 return block[:2500]
         return None
+
+    @staticmethod
+    def _classify_error(exc: Exception) -> str:
+        if isinstance(exc, SourceStructureChangedError):
+            return "SOURCE_STRUCTURE_CHANGED"
+        if isinstance(exc, requests.Timeout):
+            return "TIMEOUT"
+        if isinstance(exc, requests.ConnectionError):
+            return "SOURCE_UNAVAILABLE"
+        if isinstance(exc, requests.RequestException):
+            return "SOURCE_REQUEST_ERROR"
+        if str(exc) == "OCR_REQUIRED":
+            return "OCR_REQUIRED"
+        return "PROCESSING_ERROR"
 
     @staticmethod
     def _parse_date(value: Any) -> datetime:
