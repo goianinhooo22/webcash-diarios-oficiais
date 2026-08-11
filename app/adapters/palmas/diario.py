@@ -29,13 +29,14 @@ class PalmasAdapter(BaseDiarioAdapter):
     )
 
     def get_source_info(self) -> dict[str, object]:
+        """Metadados da fonte física, não de um órgão/escopo pesquisável."""
         return {
-            "id": "PALMAS_PREF",
-            "code": "PALMAS_PREF",
-            "name": "Prefeitura de Palmas",
+            "id": "PALMAS_DIARIO",
+            "code": "PALMAS_DIARIO",
+            "name": "Diário Oficial do Município de Palmas",
             "city": "Palmas",
             "state": "TO",
-            "entity_type": "PREF",
+            "entity_type": "DIARY",
             "official_url": self.base_url,
             "adapter_name": "PalmasAdapter",
             "active": True,
