@@ -1,6 +1,9 @@
 from datetime import date
+import csv
+import io
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services.search_service import SearchService
@@ -124,3 +127,37 @@ def get_search_results(search_id: str) -> dict[str, object]:
         "search": search_data,
         "results": [_serialize_result(result) for result in results],
     }
+
+
+@router.get("/{search_id}/report.csv")
+def download_search_report(search_id: str) -> StreamingResponse:
+    service = SearchService()
+    try:
+        rows = service.build_report_rows(search_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    fieldnames = [
+        "nome",
+        "status",
+        "categoria",
+        "efeito",
+        "data_publicacao",
+        "fonte",
+        "pagina",
+        "trecho",
+        "link",
+        "publication_id",
+    ]
+    buffer = io.StringIO()
+    buffer.write("\ufeff")
+    writer = csv.DictWriter(buffer, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    content = buffer.getvalue()
+
+    return StreamingResponse(
+        iter([content]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="relatorio-{search_id}.csv"'},
+    )
