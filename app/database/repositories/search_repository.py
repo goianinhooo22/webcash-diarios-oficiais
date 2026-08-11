@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -83,8 +84,9 @@ class SearchRepository:
         category: str,
     ) -> Publication:
         page_number = int(page) if str(page).isdigit() else None
-        stable_key = f"{edition_id}:{page}:{normalize_text(excerpt)[:120]}"
-        publication_id = f"publication-{uuid4().hex}" if not stable_key else f"publication-{abs(hash(stable_key))}"
+        stable_key = f"{edition_id}:{page}:{normalize_text(excerpt)[:500]}"
+        digest = hashlib.sha256(stable_key.encode("utf-8")).hexdigest()[:24]
+        publication_id = f"publication-{digest}"
         publication = self._session.get(Publication, publication_id)
         if publication is None:
             publication = Publication(
