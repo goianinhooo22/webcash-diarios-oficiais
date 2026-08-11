@@ -80,6 +80,46 @@ def _serialize_result(result: object) -> dict[str, object]:
     }
 
 
+def _flatten_csv_text(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    return " ".join(value.split())
+
+
+def _build_csv_content(rows: list[dict[str, object]]) -> str:
+    fieldnames = [
+        "nome",
+        "status",
+        "categoria",
+        "efeito",
+        "data_publicacao",
+        "fonte",
+        "pagina",
+        "trecho",
+        "link",
+        "publication_id",
+    ]
+
+    buffer = io.StringIO()
+    buffer.write("\ufeff")
+    buffer.write("sep=;\r\n")
+    writer = csv.DictWriter(
+        buffer,
+        fieldnames=fieldnames,
+        extrasaction="ignore",
+        delimiter=";",
+        quotechar='"',
+        quoting=csv.QUOTE_MINIMAL,
+        lineterminator="\r\n",
+    )
+    writer.writeheader()
+    for row in rows:
+        excel_row = dict(row)
+        excel_row["trecho"] = _flatten_csv_text(excel_row.get("trecho", ""))
+        writer.writerow(excel_row)
+    return buffer.getvalue()
+
+
 @router.post("")
 def create_search(payload: SearchCreateRequest) -> dict[str, object]:
     if not payload.resolved_names:
@@ -137,24 +177,7 @@ def download_search_report(search_id: str) -> StreamingResponse:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    fieldnames = [
-        "nome",
-        "status",
-        "categoria",
-        "efeito",
-        "data_publicacao",
-        "fonte",
-        "pagina",
-        "trecho",
-        "link",
-        "publication_id",
-    ]
-    buffer = io.StringIO()
-    buffer.write("\ufeff")
-    writer = csv.DictWriter(buffer, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(rows)
-    content = buffer.getvalue()
+    content = _build_csv_content(rows)
 
     return StreamingResponse(
         iter([content]),
