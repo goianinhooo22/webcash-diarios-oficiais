@@ -4,11 +4,13 @@ from app.services.classification_service import ClassificationService
 def test_exoneration_is_not_dismissal() -> None:
     service = ClassificationService()
     assert service.classify("Fica exonerado João Silva do cargo em comissão") == "EXONERATION"
+    assert service.is_relevant("EXONERATION") is True
 
 
 def test_dismissal_is_distinct() -> None:
     service = ClassificationService()
     assert service.classify("Aplicar pena de demissão ao servidor") == "DISMISSAL"
+    assert service.is_relevant("DISMISSAL") is True
 
 
 def test_retirement_revoked_effect() -> None:
@@ -19,11 +21,38 @@ def test_retirement_revoked_effect() -> None:
     )
 
 
-def test_isolated_state_word_does_not_create_municipal_to_state_event() -> None:
+def test_appointment_is_classified_but_not_relevant() -> None:
     service = ClassificationService()
-    assert service.classify("Nomeação para cargo no Estado do Tocantins") == "UNKNOWN"
+    category = service.classify("É nomeado João Silva para cargo no Estado do Tocantins")
+    assert category == "APPOINTMENT"
+    assert service.is_relevant(category) is False
 
 
-def test_intergovernmental_movement_requires_context() -> None:
+def test_intergovernmental_movement_is_relevant() -> None:
     service = ClassificationService()
-    assert service.classify("Servidor municipal cedido ao Estado do Tocantins") == "CESSION"
+    category = service.classify("Servidor municipal cedido ao Estado do Tocantins")
+    assert category == "MUNICIPAL_TO_STATE"
+    assert service.is_relevant(category) is True
+
+
+def test_isolated_cession_is_not_final_business_result() -> None:
+    service = ClassificationService()
+    category = service.classify("Servidor cedido para outro órgão municipal")
+    assert category == "CESSION"
+    assert service.is_relevant(category) is False
+
+
+def test_iptu_mention_is_not_relevant() -> None:
+    service = ClassificationService()
+    category = service.classify(
+        "IPTU cadastro imobiliário 02023072121 GILMAR BARBOSA lançamento tributário"
+    )
+    assert category == "ADMINISTRATIVE_MENTION"
+    assert service.is_relevant(category) is False
+
+
+def test_unknown_name_list_is_not_relevant() -> None:
+    service = ClassificationService()
+    category = service.classify("02023072176 JUAREZ DA SILVA ALVES XERENTE 02023072121 GILMAR BARBOSA")
+    assert category == "UNKNOWN"
+    assert service.is_relevant(category) is False
