@@ -47,14 +47,16 @@ class SearchRepository:
         return source
 
     def ensure_edition(self, source_id: str, metadata: dict[str, object]) -> Edition:
-        edition_id = str(metadata.get("edition_id") or "").strip()
-        if not edition_id:
+        external_id = str(metadata.get("edition_id") or "").strip()
+        if not external_id:
             raise ValueError("Edition metadata must include edition_id")
 
-        edition = self._session.get(Edition, edition_id)
+        internal_id = f"{source_id}:{external_id}"
+        edition = self._session.get(Edition, internal_id)
         values = {
             "source_id": source_id,
-            "edition_number": str(metadata.get("edition_number") or edition_id),
+            "external_id": external_id,
+            "edition_number": str(metadata.get("edition_number") or external_id),
             "publication_date": metadata.get("publication_date"),
             "original_url": str(metadata.get("original_url") or ""),
             "file_url": str(metadata.get("file_url") or ""),
@@ -62,7 +64,7 @@ class SearchRepository:
             "indexed_at": datetime.now(),
         }
         if edition is None:
-            edition = Edition(id=edition_id, **values)
+            edition = Edition(id=internal_id, **values)
             self._session.add(edition)
         else:
             for key, value in values.items():
@@ -70,13 +72,7 @@ class SearchRepository:
         self._session.flush()
         return edition
 
-    def create_search(
-        self,
-        names: list[str],
-        start_date: datetime,
-        end_date: datetime,
-        source_codes: list[str],
-    ) -> Search:
+    def create_search(self, names: list[str], start_date: datetime, end_date: datetime, source_codes: list[str]) -> Search:
         search_id = f"search-{uuid4().hex}"
         search = Search(
             id=search_id,
@@ -93,22 +89,24 @@ class SearchRepository:
         self._session.add(search)
 
         for index, name in enumerate(names, start=1):
-            person = SearchPerson(
-                id=f"{search_id}-person-{index}",
-                search_id=search_id,
-                name=name,
-                normalized_name=normalize_name(name),
+            self._session.add(
+                SearchPerson(
+                    id=f"{search_id}-person-{index}",
+                    search_id=search_id,
+                    name=name,
+                    normalized_name=normalize_name(name),
+                )
             )
-            self._session.add(person)
 
         for source_code in source_codes:
-            source = SearchSource(
-                id=f"{search_id}-source-{source_code}",
-                search_id=search_id,
-                source_id=source_code,
-                selected=True,
+            self._session.add(
+                SearchSource(
+                    id=f"{search_id}-source-{source_code}",
+                    search_id=search_id,
+                    source_id=source_code,
+                    selected=True,
+                )
             )
-            self._session.add(source)
 
         self._session.commit()
         return search
@@ -123,10 +121,7 @@ class SearchRepository:
         normalized = normalize_name(person_name)
         return (
             self._session.query(SearchPerson)
-            .filter(
-                SearchPerson.search_id == search_id,
-                SearchPerson.normalized_name == normalized,
-            )
+            .filter(SearchPerson.search_id == search_id, SearchPerson.normalized_name == normalized)
             .one_or_none()
         )
 
@@ -196,17 +191,7 @@ class SearchRepository:
         self._session.flush()
         return result
 
-    def save_evidence(
-        self,
-        *,
-        result_id: str,
-        edition: str,
-        source: str,
-        page: str,
-        excerpt: str,
-        original_url: str,
-        file_hash: str | None,
-    ) -> Evidence:
+    def save_evidence(self, *, result_id: str, edition: str, source: str, page: str, excerpt: str, original_url: str, file_hash: str | None) -> Evidence:
         evidence = Evidence(
             id=f"evidence-{uuid4().hex}",
             result_id=result_id,
@@ -225,7 +210,6 @@ class SearchRepository:
         search = self.get_search(search_id)
         if search is None:
             raise ValueError(f"Search {search_id} not found")
-
         for key, value in kwargs.items():
             setattr(search, key, value)
         search.updated_at = datetime.now()
