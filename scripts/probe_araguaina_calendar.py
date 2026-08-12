@@ -19,16 +19,8 @@ from app.core.tls import configure_system_trust_store
 
 BASE_URL = "https://diariooficial.araguaina.to.gov.br/"
 USER_AGENT = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
-ROUTE_MARKERS = (
-    "/diario-oficial",
-    "/diario-oficial/buscar-diarios",
-    "/diario-oficial/buscar-materias",
-    "/diario-oficial/visualizar/",
-)
-
-
-def _allowed(url: str) -> bool:
-    return (urlparse(url).hostname or "").lower() == "diariooficial.araguaina.to.gov.br"
+TARGET_MODULE = "Show-CN0VpK8K.js"
+TARGET_LOCAL_ALIAS = "j"
 
 
 def _fetch(url: str) -> str:
@@ -41,143 +33,152 @@ def _fetch(url: str) -> str:
     return response.text
 
 
-def _unique(values: list[str]) -> list[str]:
-    return list(dict.fromkeys(values))
+def _compact(text: str) -> str:
+    return " ".join(unescape(text).split())
 
 
-def _discover_diary_lazy_chunks(entry_text: str) -> dict[str, str]:
-    found: dict[str, str] = {}
-    for marker in ROUTE_MARKERS:
-        start = 0
-        while True:
-            index = entry_text.find(marker, start)
-            if index < 0:
-                break
-            before = max(0, index - 1800)
-            after = min(len(entry_text), index + 2600)
-            context = entry_text[before:after]
-            for filename in re.findall(r'import\("\./([A-Za-z0-9_.-]+\.js)"\)', context):
-                found[filename] = urljoin(BASE_URL, f"js/{filename}")
-            start = index + len(marker)
+def _imports(text: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    pattern = re.compile(r'import\{([^}]*)\}from["\']\.\/([^"\']+\.js)["\'];?')
+    for match in pattern.finditer(text):
+        found.append((match.group(1), match.group(2)))
     return found
 
 
-def _api_calls(text: str, filename: str) -> list[str]:
-    calls: list[str] = []
-    for match in re.finditer(r"\.\s*(get|post)\s*\(", text, flags=re.IGNORECASE):
-        start = max(0, match.start() - 240)
-        end = min(len(text), match.start() + 900)
-        snippet = " ".join(unescape(text[start:end]).split())
-        low = snippet.lower()
-        if any(term in low for term in ("diario", "edicao", "data", "mes", "ano", "calend", "publico/")):
-            calls.append(f"{filename} :: {snippet}")
-    return _unique(calls)
+def _resolve_imported_name(specifiers: str, local_alias: str) -> str | None:
+    for raw in specifiers.split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        parts = re.split(r"\s+as\s+", token)
+        if len(parts) == 2:
+            exported_name, local_name = parts[0].strip(), parts[1].strip()
+        else:
+            exported_name = local_name = token
+        if local_name == local_alias:
+            return exported_name
+    return None
 
 
-def _route_strings(text: str, filename: str) -> list[str]:
-    routes: list[str] = []
-    for value in re.findall(r"[\"']([^\"']{1,260})[\"']", text):
-        compact = " ".join(unescape(value).split())
-        low = compact.lower()
-        if any(term in low for term in ("diario", "edicao", "calend")) and (
-            compact.startswith("/") or compact.startswith("publico/")
-        ):
-            routes.append(f"{filename} :: {compact}")
-    return _unique(routes)
+def _resolve_dependency_local_name(text: str, exported_name: str) -> str | None:
+    export_matches = list(re.finditer(r'export\{([^}]*)\}', text))
+    for match in export_matches:
+        for raw in match.group(1).split(","):
+            token = raw.strip()
+            if not token:
+                continue
+            parts = re.split(r"\s+as\s+", token)
+            if len(parts) == 2:
+                local_name, public_name = parts[0].strip(), parts[1].strip()
+            else:
+                local_name = public_name = token
+            if public_name == exported_name:
+                return local_name
+    return None
 
 
-def _param_contexts(text: str, filename: str) -> list[str]:
+def _contexts_for_symbol(text: str, symbol: str) -> list[str]:
     contexts: list[str] = []
-    for term in ("mes", "ano", "data_inicio", "data_fim", "dataInicial", "dataFinal", "page", "per_page"):
-        start = 0
-        lower = text.lower()
-        needle = term.lower()
-        while True:
-            index = lower.find(needle, start)
-            if index < 0:
-                break
-            left = max(0, index - 220)
-            right = min(len(text), index + 480)
-            snippet = " ".join(unescape(text[left:right]).split())
-            low = snippet.lower()
-            if any(token in low for token in ("params", ".get(", ".post(", "/publico/", "diario")):
-                contexts.append(f"{filename} :: {term} :: {snippet}")
-            start = index + len(needle)
-    return _unique(contexts)
+    patterns = [
+        rf"(?:const|let|var)\s+{re.escape(symbol)}\s*=",
+        rf"{re.escape(symbol)}\s*=\s*async",
+        rf"async\s+function\s+{re.escape(symbol)}\s*\(",
+        rf"function\s+{re.escape(symbol)}\s*\(",
+    ]
+    for pattern in patterns:
+        for match in re.finditer(pattern, text):
+            start = max(0, match.start() - 250)
+            end = min(len(text), match.start() + 2200)
+            contexts.append(_compact(text[start:end]))
+    return list(dict.fromkeys(contexts))
+
+
+def _http_contexts(text: str) -> list[str]:
+    contexts: list[str] = []
+    for match in re.finditer(r"\.\s*(get|post)\s*\(", text, flags=re.IGNORECASE):
+        start = max(0, match.start() - 350)
+        end = min(len(text), match.start() + 1600)
+        snippet = _compact(text[start:end])
+        low = snippet.lower()
+        if any(term in low for term in ("diario", "calend", "mes", "ano", "edicao", "publico/")):
+            contexts.append(snippet)
+    return list(dict.fromkeys(contexts))
 
 
 def main() -> int:
     configure_system_trust_store()
-    print(f"PORTAL: {BASE_URL}")
+    target_url = urljoin(BASE_URL, f"js/{TARGET_MODULE}")
+    print(f"TARGET_MODULE: {target_url}")
 
     try:
-        home = _fetch(BASE_URL)
+        target_text = _fetch(target_url)
     except Exception as exc:
-        print(f"HOME_ERROR: {type(exc).__name__}: {exc}")
+        print(f"TARGET_ERROR: {type(exc).__name__}: {exc}")
         return 1
 
-    entry_urls = _unique(
-        [
-            urljoin(BASE_URL, unescape(src))
-            for src in re.findall(
-                r"src\s*=\s*[\"']([^\"']+\.js(?:\?[^\"']*)?)[\"']",
-                home,
-                flags=re.IGNORECASE,
-            )
-            if _allowed(urljoin(BASE_URL, unescape(src)))
-        ]
-    )
+    imports = _imports(target_text)
+    print("TARGET_IMPORTS_BEGIN")
+    for specifiers, filename in imports:
+        print(f"{filename} :: {{{_compact(specifiers)}}}")
+    print("TARGET_IMPORTS_END")
 
-    lazy_chunks: dict[str, str] = {}
-    for entry_url in entry_urls:
-        try:
-            entry_text = _fetch(entry_url)
-        except Exception as exc:
-            print(f"ENTRY_ERROR: {entry_url} :: {type(exc).__name__}: {exc}")
-            continue
-        lazy_chunks.update(_discover_diary_lazy_chunks(entry_text))
+    dependency_name: str | None = None
+    dependency_export_name: str | None = None
+    for specifiers, filename in imports:
+        imported_name = _resolve_imported_name(specifiers, TARGET_LOCAL_ALIAS)
+        if imported_name is not None:
+            dependency_name = filename
+            dependency_export_name = imported_name
+            break
 
-    print("DIARY_LAZY_CHUNKS_BEGIN")
-    for name, url in sorted(lazy_chunks.items()):
-        print(f"{name} :: {url}")
-    print("DIARY_LAZY_CHUNKS_END")
-
-    module_texts: dict[str, str] = {}
-    for name, url in lazy_chunks.items():
-        try:
-            module_texts[name] = _fetch(url)
-        except Exception as exc:
-            print(f"CHUNK_ERROR: {name} :: {type(exc).__name__}: {exc}")
-
-    print("API_CALLS_BEGIN")
-    api_calls: list[str] = []
-    for name, text in module_texts.items():
-        api_calls.extend(_api_calls(text, name))
-    for item in _unique(api_calls)[:40]:
-        print(item)
-    print("API_CALLS_END")
-
-    print("PARAM_CONTEXTS_BEGIN")
-    params: list[str] = []
-    for name, text in module_texts.items():
-        params.extend(_param_contexts(text, name))
-    for item in _unique(params)[:40]:
-        print(item)
-    print("PARAM_CONTEXTS_END")
-
-    print("ROUTE_STRINGS_BEGIN")
-    routes: list[str] = []
-    for name, text in module_texts.items():
-        routes.extend(_route_strings(text, name))
-    for item in _unique(routes)[:40]:
-        print(item)
-    print("ROUTE_STRINGS_END")
-
-    if not module_texts:
-        print("RESULT: NO_DIARY_LAZY_MODULES_FETCHED")
+    if dependency_name is None or dependency_export_name is None:
+        print(f"RESULT: LOCAL_ALIAS_{TARGET_LOCAL_ALIAS}_NOT_RESOLVED")
         return 2
 
-    print("RESULT: FOCUSED_DIARY_LAZY_MODULES_ANALYZED")
+    dependency_url = urljoin(BASE_URL, f"js/{dependency_name}")
+    print(f"CALENDAR_IMPORT: local={TARGET_LOCAL_ALIAS} exported={dependency_export_name} module={dependency_name}")
+    print(f"CALENDAR_DEPENDENCY: {dependency_url}")
+
+    try:
+        dependency_text = _fetch(dependency_url)
+    except Exception as exc:
+        print(f"DEPENDENCY_ERROR: {type(exc).__name__}: {exc}")
+        return 3
+
+    dependency_local_name = _resolve_dependency_local_name(dependency_text, dependency_export_name)
+    print(f"DEPENDENCY_LOCAL_SYMBOL: {dependency_local_name}")
+
+    print("DEPENDENCY_HTTP_CALLS_BEGIN")
+    for context in _http_contexts(dependency_text)[:20]:
+        print(context)
+    print("DEPENDENCY_HTTP_CALLS_END")
+
+    print("CALENDAR_FUNCTION_CONTEXT_BEGIN")
+    if dependency_local_name:
+        contexts = _contexts_for_symbol(dependency_text, dependency_local_name)
+        if contexts:
+            for context in contexts[:8]:
+                print(context)
+        else:
+            print("NO_DIRECT_SYMBOL_DEFINITION_CONTEXT")
+    else:
+        print("NO_DEPENDENCY_LOCAL_SYMBOL")
+    print("CALENDAR_FUNCTION_CONTEXT_END")
+
+    print("DEPENDENCY_EXPORT_CONTEXT_BEGIN")
+    export_matches = list(re.finditer(r"export\{([^}]*)\}", dependency_text))
+    for match in export_matches[-3:]:
+        print(_compact(match.group(0)))
+    print("DEPENDENCY_EXPORT_CONTEXT_END")
+
+    print("TARGET_CALENDAR_CALL_BEGIN")
+    for match in re.finditer(rf"await\s+{re.escape(TARGET_LOCAL_ALIAS)}\s*\(", target_text):
+        start = max(0, match.start() - 500)
+        end = min(len(target_text), match.start() + 900)
+        print(_compact(target_text[start:end]))
+    print("TARGET_CALENDAR_CALL_END")
+
+    print("RESULT: CALENDAR_IMPORT_RESOLVED")
     return 0
 
 
