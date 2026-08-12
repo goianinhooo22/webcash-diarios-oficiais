@@ -27,6 +27,35 @@ def test_unknown_convenio_rejects_explicit_sources_to_avoid_ambiguity() -> None:
         )
 
 
+def test_known_convenio_requires_explicit_source() -> None:
+    with pytest.raises(ValueError, match="Informe pelo menos um convênio"):
+        resolve_requested_sources(
+            unknown_convenio=False,
+            sources=None,
+            enabled_codes=["PALMAS_PREF", "GURUPI_PREF"],
+        )
+
+
+def test_known_convenio_uses_only_selected_source() -> None:
+    sources, mode = resolve_requested_sources(
+        unknown_convenio=False,
+        sources=["GURUPI_PREF"],
+        enabled_codes=["PALMAS_PREF", "GURUPI_PREF"],
+    )
+
+    assert sources == ["GURUPI_PREF"]
+    assert mode == "SELECTED_CONVENIOS"
+
+
+def test_disabled_convenio_is_rejected_even_when_in_catalog() -> None:
+    with pytest.raises(ValueError, match="não está habilitado"):
+        resolve_requested_sources(
+            unknown_convenio=False,
+            sources=["GURUPI_PREF"],
+            enabled_codes=["PALMAS_PREF"],
+        )
+
+
 def test_outside_authorized_coverage_is_rejected() -> None:
     with pytest.raises(ValueError, match="fora da cobertura"):
         resolve_requested_sources(
