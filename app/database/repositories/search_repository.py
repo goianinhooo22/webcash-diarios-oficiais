@@ -18,6 +18,20 @@ from app.utils.names import normalize_name
 from app.utils.text_normalization import normalize_text
 
 
+_EFFECT_PRIORITY = {
+    "UNKNOWN": 0,
+    "INFORMATIONAL": 1,
+    "MODIFIED": 2,
+    "EXTENDED": 3,
+    "ENDED": 4,
+    "DENIED": 5,
+    "CANCELLED": 6,
+    "REVOKED": 7,
+    "GRANTED": 8,
+    "REQUESTED": 9,
+}
+
+
 class SearchRepository:
     def __init__(self, session: Any | None = None) -> None:
         self._session: Session = session or SessionLocal()
@@ -213,6 +227,43 @@ class SearchRepository:
         if search_person is None:
             raise ValueError(f"Person {person_name!r} not found in search {search_id}")
 
+        existing = (
+            self._session.query(SearchResult)
+            .filter(
+                SearchResult.search_id == search_id,
+                SearchResult.person_id == search_person.id,
+                SearchResult.source_id == source_code,
+                SearchResult.edition_id == edition_id,
+                SearchResult.category == category,
+            )
+            .order_by(SearchResult.created_at.asc())
+            .first()
+        )
+
+        if existing is not None:
+            current_priority = _EFFECT_PRIORITY.get(str(existing.act_effect or "UNKNOWN"), 0)
+            new_priority = _EFFECT_PRIORITY.get(str(act_effect or "UNKNOWN"), 0)
+            current_excerpt = str(existing.excerpt or "")
+            new_excerpt = str(excerpt or "")
+            should_upgrade = new_priority > current_priority or (
+                new_priority == current_priority and len(new_excerpt) > len(current_excerpt)
+            )
+
+            if should_upgrade:
+                existing.publication_id = publication_id
+                existing.original_name = original_name
+                existing.found_name = found_name
+                existing.normalized_found_name = normalized_found_name
+                existing.match_type = match_type
+                existing.similarity = similarity
+                existing.act_effect = act_effect
+                existing.publication_date = publication_date
+                existing.page = page
+                existing.excerpt = excerpt
+                existing.original_url = original_url
+                self._session.flush()
+            return existing
+
         result = SearchResult(
             id=f"result-{uuid4().hex}",
             search_id=search_id,
@@ -260,6 +311,18 @@ class SearchRepository:
         search = self.get_search(search_id)
         if search is None:
             raise ValueError(f"Search {search_id} not found")
+
+        # SearchService conta ocorrências candidatas durante o processamento. O
+        # repositório é a autoridade para o total final porque consolida
+        # duplicatas do mesmo evento entre páginas da mesma edição.
+        if "total_results" in kwargs:
+            self._session.flush()
+            kwargs["total_results"] = (
+                self._session.query(SearchResult)
+                .filter(SearchResult.search_id == search_id)
+                .count()
+            )
+
         for key, value in kwargs.items():
             setattr(search, key, value)
         search.updated_at = datetime.now()
