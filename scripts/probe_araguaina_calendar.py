@@ -19,16 +19,11 @@ from app.core.tls import configure_system_trust_store
 
 BASE_URL = "https://diariooficial.araguaina.to.gov.br/"
 USER_AGENT = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
-INTEREST_TERMS = (
-    "calendario",
-    "calendário",
-    "diarioscalendario",
-    "getdiarios",
-    "setdiarios",
-    "mes",
-    "ano",
-    "diario-oficial",
-    "diariooficial",
+ROUTE_MARKERS = (
+    "/diario-oficial",
+    "/diario-oficial/buscar-diarios",
+    "/diario-oficial/buscar-materias",
+    "/diario-oficial/visualizar/",
 )
 
 
@@ -50,34 +45,65 @@ def _unique(values: list[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
-def _contexts(text: str, filename: str) -> list[str]:
-    found: list[str] = []
-    lower = text.lower()
-    for term in INTEREST_TERMS:
-        start_at = 0
+def _discover_diary_lazy_chunks(entry_text: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for marker in ROUTE_MARKERS:
+        start = 0
         while True:
-            index = lower.find(term.lower(), start_at)
+            index = entry_text.find(marker, start)
             if index < 0:
                 break
-            start = max(0, index - 450)
-            end = min(len(text), index + 1200)
-            snippet = " ".join(unescape(text[start:end]).split())
-            if any(token in snippet.lower() for token in (".get(", ".post(", "/publico/", "/diario", "calend")):
-                found.append(f"{filename} :: {term} :: {snippet}")
-            start_at = index + max(1, len(term))
-    return _unique(found)
+            before = max(0, index - 1800)
+            after = min(len(entry_text), index + 2600)
+            context = entry_text[before:after]
+            for filename in re.findall(r'import\("\./([A-Za-z0-9_.-]+\.js)"\)', context):
+                found[filename] = urljoin(BASE_URL, f"js/{filename}")
+            start = index + len(marker)
+    return found
 
 
-def _api_call_contexts(text: str, filename: str) -> list[str]:
-    found: list[str] = []
-    for match in re.finditer(r"\.(get|post)\s*\(", text, flags=re.IGNORECASE):
-        start = max(0, match.start() - 350)
-        end = min(len(text), match.start() + 1100)
+def _api_calls(text: str, filename: str) -> list[str]:
+    calls: list[str] = []
+    for match in re.finditer(r"\.\s*(get|post)\s*\(", text, flags=re.IGNORECASE):
+        start = max(0, match.start() - 240)
+        end = min(len(text), match.start() + 900)
         snippet = " ".join(unescape(text[start:end]).split())
         low = snippet.lower()
-        if any(term in low for term in ("diario", "calend", "mes", "ano", "edicao")):
-            found.append(f"{filename} :: {snippet}")
-    return _unique(found)
+        if any(term in low for term in ("diario", "edicao", "data", "mes", "ano", "calend", "publico/")):
+            calls.append(f"{filename} :: {snippet}")
+    return _unique(calls)
+
+
+def _route_strings(text: str, filename: str) -> list[str]:
+    routes: list[str] = []
+    for value in re.findall(r"[\"']([^\"']{1,260})[\"']", text):
+        compact = " ".join(unescape(value).split())
+        low = compact.lower()
+        if any(term in low for term in ("diario", "edicao", "calend")) and (
+            compact.startswith("/") or compact.startswith("publico/")
+        ):
+            routes.append(f"{filename} :: {compact}")
+    return _unique(routes)
+
+
+def _param_contexts(text: str, filename: str) -> list[str]:
+    contexts: list[str] = []
+    for term in ("mes", "ano", "data_inicio", "data_fim", "dataInicial", "dataFinal", "page", "per_page"):
+        start = 0
+        lower = text.lower()
+        needle = term.lower()
+        while True:
+            index = lower.find(needle, start)
+            if index < 0:
+                break
+            left = max(0, index - 220)
+            right = min(len(text), index + 480)
+            snippet = " ".join(unescape(text[left:right]).split())
+            low = snippet.lower()
+            if any(token in low for token in ("params", ".get(", ".post(", "/publico/", "diario")):
+                contexts.append(f"{filename} :: {term} :: {snippet}")
+            start = index + len(needle)
+    return _unique(contexts)
 
 
 def main() -> int:
@@ -102,69 +128,56 @@ def main() -> int:
         ]
     )
 
-    entry_texts: dict[str, str] = {}
-    chunk_urls: dict[str, str] = {}
-
+    lazy_chunks: dict[str, str] = {}
     for entry_url in entry_urls:
         try:
-            text = _fetch(entry_url)
+            entry_text = _fetch(entry_url)
         except Exception as exc:
             print(f"ENTRY_ERROR: {entry_url} :: {type(exc).__name__}: {exc}")
             continue
-        entry_name = Path(urlparse(entry_url).path).name
-        entry_texts[entry_name] = text
+        lazy_chunks.update(_discover_diary_lazy_chunks(entry_text))
 
-        for rel in re.findall(r"(?:\./)?js/[A-Za-z0-9_.-]+\.js", text):
-            rel = rel.removeprefix("./")
-            url = urljoin(BASE_URL, rel)
-            filename = Path(urlparse(url).path).name
-            low = filename.lower()
-            if any(term in low for term in ("calend", "diario", "busca", "docapi")):
-                chunk_urls[filename] = url
-
-    print("CANDIDATE_CHUNKS_BEGIN")
-    for name, url in sorted(chunk_urls.items()):
+    print("DIARY_LAZY_CHUNKS_BEGIN")
+    for name, url in sorted(lazy_chunks.items()):
         print(f"{name} :: {url}")
-    print("CANDIDATE_CHUNKS_END")
+    print("DIARY_LAZY_CHUNKS_END")
 
     module_texts: dict[str, str] = {}
-    for name, url in chunk_urls.items():
+    for name, url in lazy_chunks.items():
         try:
             module_texts[name] = _fetch(url)
         except Exception as exc:
             print(f"CHUNK_ERROR: {name} :: {type(exc).__name__}: {exc}")
 
-    print("CALENDAR_CONTEXTS_BEGIN")
-    contexts: list[str] = []
-    for name, text in {**entry_texts, **module_texts}.items():
-        contexts.extend(_contexts(text, name))
-    for value in _unique(contexts)[:80]:
-        print(value)
-    print("CALENDAR_CONTEXTS_END")
+    print("API_CALLS_BEGIN")
+    api_calls: list[str] = []
+    for name, text in module_texts.items():
+        api_calls.extend(_api_calls(text, name))
+    for item in _unique(api_calls)[:40]:
+        print(item)
+    print("API_CALLS_END")
 
-    print("API_CALL_CONTEXTS_BEGIN")
-    calls: list[str] = []
-    for name, text in {**entry_texts, **module_texts}.items():
-        calls.extend(_api_call_contexts(text, name))
-    for value in _unique(calls)[:60]:
-        print(value)
-    print("API_CALL_CONTEXTS_END")
+    print("PARAM_CONTEXTS_BEGIN")
+    params: list[str] = []
+    for name, text in module_texts.items():
+        params.extend(_param_contexts(text, name))
+    for item in _unique(params)[:40]:
+        print(item)
+    print("PARAM_CONTEXTS_END")
 
-    all_text = "\n".join(list(entry_texts.values()) + list(module_texts.values()))
-    routes = _unique(
-        [
-            " ".join(unescape(value).split())
-            for value in re.findall(r"[\"']([^\"']{1,240})[\"']", all_text)
-            if any(term in value.lower() for term in ("diario", "calend"))
-            and ("/" in value or "publico" in value.lower())
-        ]
-    )
-    print("ROUTE_HINTS_BEGIN")
-    for route in routes[:80]:
-        print(route)
-    print("ROUTE_HINTS_END")
+    print("ROUTE_STRINGS_BEGIN")
+    routes: list[str] = []
+    for name, text in module_texts.items():
+        routes.extend(_route_strings(text, name))
+    for item in _unique(routes)[:40]:
+        print(item)
+    print("ROUTE_STRINGS_END")
 
-    print("RESULT: CALENDAR_API_HINTS_COLLECTED")
+    if not module_texts:
+        print("RESULT: NO_DIARY_LAZY_MODULES_FETCHED")
+        return 2
+
+    print("RESULT: FOCUSED_DIARY_LAZY_MODULES_ANALYZED")
     return 0
 
 
