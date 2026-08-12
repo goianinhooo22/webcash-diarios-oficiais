@@ -149,7 +149,7 @@ def _data_rows(rows: list[list[str]]) -> list[list[str]]:
     return output
 
 
-def _post_table(endpoint: str, year_value: str, month_value: str = "") -> list[list[str]]:
+def _post_table(endpoint: str, year_value: str, month_value: str = "Todos") -> list[list[str]]:
     payload = {
         "pesquisa": "",
         "ano": year_value,
@@ -199,9 +199,9 @@ def main() -> int:
         print(f"YEAR_OPTIONS_DISCOVERED: {len(year_options)}")
         found = False
         for value, text in year_options:
-            print(f"TRY_YEAR: text={text!r} value={value!r}")
+            print(f"TRY_YEAR: text={text!r} value={value!r} month='Todos'")
             try:
-                rows = _post_table(endpoint, value)
+                rows = _post_table(endpoint, value, "Todos")
             except Exception as exc:
                 print(f"REQUEST_ERROR: {type(exc).__name__}: {exc}")
                 continue
@@ -220,7 +220,7 @@ def main() -> int:
         print("SOURCE_END")
 
     if total_rows == 0:
-        print("RESULT: FILTER_VALUES_DISCOVERED_BUT_NO_DATA")
+        print("RESULT: NO_DATA_WITH_YEAR_AND_MONTH_TODOS")
         return 2
 
     print(f"TOTAL_DATA_ROWS_DISCOVERED: {total_rows}")
