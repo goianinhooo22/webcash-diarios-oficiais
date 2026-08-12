@@ -5,6 +5,7 @@ from typing import Type
 
 from app.adapters.araguaina.diario import AraguainaDiarioAdapter
 from app.adapters.base import BaseDiarioAdapter
+from app.adapters.gurupi.diario import GurupiDiarioAdapter
 from app.adapters.palmas.diario import PalmasAdapter
 from app.adapters.tocantins.diario import TocantinsDOEAdapter
 from app.core.config import settings
@@ -83,6 +84,14 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         physical_source_id="ARAGUAINA_DIARIO",
         adapter_class=AraguainaDiarioAdapter,
         relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
+    "GURUPI_PREF": SearchScope(
+        code="GURUPI_PREF",
+        name="Prefeitura de Gurupi",
+        entity_type="PREF",
+        physical_source_id="GURUPI_DIARIO",
+        adapter_class=GurupiDiarioAdapter,
+        relevant_categories=FUNCTIONAL_CATEGORIES,
     ),
 }
 
