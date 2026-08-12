@@ -9,7 +9,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.adapters.araguaina.diario import AraguainaDiarioAdapter
-from app.adapters.registry import category_allowed_for_scope
+from app.adapters.registry import category_allowed_for_scope, get_scope
 from app.parsers.pdf_parser import PDFParser
 from app.services.candidate_discovery import discover_candidates
 from app.services.classification_service import ClassificationService
@@ -19,6 +19,7 @@ from app.utils.names import normalize_name
 DEFAULT_NAME = "ANTONIA JERONIMO DA SILVA"
 DEFAULT_START = "2020-03-25"
 DEFAULT_END = "2020-03-25"
+DEFAULT_SCOPE = "ARAGUAINA_PREF"
 
 
 def _find_excerpt(page_text: str, person_name: str) -> str | None:
@@ -47,6 +48,17 @@ def main() -> int:
     name = sys.argv[1].strip() if len(sys.argv) > 1 else DEFAULT_NAME
     start_date = sys.argv[2].strip() if len(sys.argv) > 2 else DEFAULT_START
     end_date = sys.argv[3].strip() if len(sys.argv) > 3 else DEFAULT_END
+    scope_code = sys.argv[4].strip().upper() if len(sys.argv) > 4 else DEFAULT_SCOPE
+
+    try:
+        scope = get_scope(scope_code)
+    except ValueError as exc:
+        print(f"SCOPE_ERROR: {exc}")
+        return 4
+
+    if scope.physical_source_id != "ARAGUAINA_DIARIO":
+        print(f"SCOPE_ERROR: {scope_code} does not use ARAGUAINA_DIARIO")
+        return 4
 
     adapter = AraguainaDiarioAdapter()
     parser = PDFParser()
@@ -54,6 +66,7 @@ def main() -> int:
 
     print(f"NAME: {name}")
     print(f"PERIOD: {start_date} .. {end_date}")
+    print(f"SCOPE: {scope_code}")
 
     try:
         start_dt = _parse_cli_date(start_date)
@@ -98,11 +111,11 @@ def main() -> int:
                 continue
 
             category, act_effect = classifier.classify_with_effect(excerpt)
-            allowed = category_allowed_for_scope("ARAGUAINA_PREF", category)
+            allowed = category_allowed_for_scope(scope_code, category)
             print(f"FOUND_PAGE: {page.get('page')}")
             print(f"CATEGORY: {category}")
             print(f"ACT_EFFECT: {act_effect}")
-            print(f"ALLOWED_FOR_ARAGUAINA_PREF: {allowed}")
+            print(f"ALLOWED_FOR_{scope_code}: {allowed}")
             print("EXCERPT_BEGIN")
             print(excerpt)
             print("EXCERPT_END")
