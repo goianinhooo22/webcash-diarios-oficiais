@@ -41,16 +41,33 @@ def _is_dismissal_act(normalized: str) -> bool:
     if any(_contains_exact(normalized, term) for term in ("DEMITIR", "DEMITIDO", "DEMITIDA")):
         return True
 
-    # A palavra "demissão" aparece com frequência em fundamentos, hipóteses e
-    # negativas. Para virar resultado funcional, exigimos linguagem de ato.
-    patterns = (
+    # Expressões fortes de aplicação efetiva da penalidade continuam valendo.
+    strong_patterns = (
         r"\bPENA\s+DE\s+DEMISSAO\b",
         r"\bPENALIDADE\s+DE\s+DEMISSAO\b",
-        r"\b(?:APLICAR|APLICA|APLICADA|APLICADO|DECRETA|DETERMINA|RESOLVE)\b.{0,120}\bDEMISSAO\b",
         r"\bDISPOE\s+SOBRE\s+(?:A\s+)?DEMISSAO\b",
         r"\bDEMISSAO\s+(?:DO|DA|DE)\s+SERVIDOR(?:A)?\b",
     )
-    return any(re.search(pattern, normalized) for pattern in patterns)
+    if any(re.search(pattern, normalized) for pattern in strong_patterns):
+        return True
+
+    # "Demissão" também aparece em fundamentos, hipóteses, prescrições e
+    # negativas. Esses contextos não representam um ato de desligamento.
+    hypothetical_or_negative_patterns = (
+        r"\bNAO\s+SENDO\s+(?:MAIS\s+)?POSSIVEL\b.{0,220}\bDEMISSAO\b",
+        r"\bNAO\s+(?:E|ERA|FOI|SERA|SERIA)?\s*POSSIVEL\b.{0,220}\bDEMISSAO\b",
+        r"\bNEM\b.{0,160}\bDEMISSAO\b",
+        r"\bCOM\s+VISTAS\s+A\s+DEMISSAO\b",
+        r"\bHIPOTESE\s+DE\s+DEMISSAO\b",
+        r"\bPOSSIBILIDADE\s+DE\s+DEMISSAO\b",
+    )
+    if any(re.search(pattern, normalized) for pattern in hypothetical_or_negative_patterns):
+        return False
+
+    action_patterns = (
+        r"\b(?:APLICAR|APLICA|APLICADA|APLICADO|DECRETA|DETERMINA|RESOLVE)\b.{0,120}\bDEMISSAO\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in action_patterns)
 
 
 def _movement_targets_state(normalized: str) -> bool:
@@ -75,24 +92,34 @@ def _movement_targets_state(normalized: str) -> bool:
         "SECRETARIA DE ESTADO",
         "PODER EXECUTIVO ESTADUAL",
     )
+    municipal_destination_patterns = (
+        r"\bAO\s+MUNICIPIO\b",
+        r"\bA\s+MUNICIPIO\b",
+        r"\bPARA\s+O\s+MUNICIPIO\b",
+        r"\bPARA\s+A\s+MUNICIPALIDADE\b",
+        r"\bMUNICIPIO\s+DE\b",
+    )
 
-    # O destino estadual precisa estar linguisticamente próximo da ação de
-    # movimentação. Isso evita usar o cabeçalho genérico "Estado do Tocantins"
-    # para transformar uma cessão municipal em MUNICIPAL_TO_STATE.
+    # Só aceitamos alvo estadual depois da ação de movimentação. Assim, um
+    # cabeçalho genérico como "Município de Gurupi, Estado do Tocantins" não
+    # serve como destino. Se a própria frase informa destino municipal, também
+    # bloqueamos a promoção para MUNICIPAL_TO_STATE.
     for action in movement_actions:
-        action_pattern = re.escape(action)
-        for target in state_targets:
-            target_pattern = re.escape(target)
-            if re.search(
-                rf"(?<![A-Z0-9]){action_pattern}(?![A-Z0-9]).{{0,320}}(?<![A-Z0-9]){target_pattern}(?![A-Z0-9])",
-                normalized,
+        action_regex = re.compile(
+            rf"(?<![A-Z0-9]){re.escape(action)}(?![A-Z0-9])"
+        )
+        for match in action_regex.finditer(normalized):
+            trailing = normalized[match.end() : match.end() + 360]
+            destination_window = trailing[:260]
+            if any(
+                re.search(pattern, destination_window)
+                for pattern in municipal_destination_patterns
             ):
+                continue
+
+            if any(_contains_exact(trailing[:320], target) for target in state_targets):
                 return True
-            if re.search(
-                rf"(?<![A-Z0-9]){target_pattern}(?![A-Z0-9]).{{0,160}}(?<![A-Z0-9]){action_pattern}(?![A-Z0-9])",
-                normalized,
-            ):
-                return True
+
     return False
 
 
