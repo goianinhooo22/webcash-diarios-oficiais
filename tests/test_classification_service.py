@@ -1,3 +1,4 @@
+from app.adapters.registry import category_allowed_for_scope
 from app.services.classification_service import ClassificationService
 
 
@@ -80,11 +81,13 @@ def test_state_target_without_municipal_word_is_possible_movement() -> None:
     assert service.is_relevant(category) is True
 
 
-def test_isolated_cession_is_not_final_business_result() -> None:
+def test_isolated_cession_is_relevant_for_active_payroll_but_not_prev() -> None:
     service = ClassificationService()
     category = service.classify("Servidor cedido para outro órgão municipal")
     assert category == "CESSION"
-    assert service.is_relevant(category) is False
+    assert service.is_relevant(category) is True
+    assert category_allowed_for_scope("GURUPI_PREF", category) is True
+    assert category_allowed_for_scope("PALMAS_PREV", category) is False
 
 
 def test_concessao_does_not_match_cessao() -> None:
@@ -156,10 +159,84 @@ def test_spouse_accompaniment_leave_is_relevant() -> None:
     assert service.classify_relevant_leave_reason(text) == "SPOUSE_ACCOMPANIMENT"
 
 
+def test_military_service_leave_is_relevant() -> None:
+    service = ClassificationService()
+    text = "Concede licença para o serviço militar ao servidor."
+    assert service.classify(text) == "RELEVANT_LEAVE"
+    assert service.classify_relevant_leave_reason(text) == "MILITARY_SERVICE"
+
+
+def test_political_activity_leave_is_relevant() -> None:
+    service = ClassificationService()
+    text = "Concede licença para atividade política ao servidor."
+    assert service.classify(text) == "RELEVANT_LEAVE"
+    assert service.classify_relevant_leave_reason(text) == "POLITICAL_ACTIVITY"
+
+
 def test_generic_leave_is_not_relevant_without_authorized_reason() -> None:
     service = ClassificationService()
     assert service.classify("Concede licença ao servidor pelo prazo de 30 dias.") == "UNKNOWN"
     assert service.classify("Autoriza afastamento temporário do servidor.") == "UNKNOWN"
+
+
+def test_abandonment_of_position_is_functional_event() -> None:
+    service = ClassificationService()
+    category = service.classify("Aplica demissão por abandono de cargo ao servidor público.")
+    # Demissão é mais específica e tem precedência quando o próprio ato aplica a penalidade.
+    assert category == "DISMISSAL"
+
+    category = service.classify("Processo conclusivo reconhece abandono de cargo pelo servidor.")
+    assert category == "ABANDONMENT_OF_POSITION"
+    assert category_allowed_for_scope("GURUPI_PREF", category) is True
+    assert category_allowed_for_scope("TOCANTINS_IGEPREV", category) is False
+
+
+def test_server_death_is_relevant_for_active_payroll() -> None:
+    service = ClassificationService()
+    category = service.classify("Declara vacância em razão do falecimento do servidor JOÃO DA SILVA.")
+    assert category == "DEATH"
+    assert category_allowed_for_scope("GURUPI_PREF", category) is True
+
+
+def test_pensioner_death_is_relevant_for_prev() -> None:
+    service = ClassificationService()
+    category = service.classify("Registra o óbito da pensionista MARIA DA SILVA e encerra o benefício.")
+    assert category == "PENSION"
+    assert category_allowed_for_scope("PALMAS_PREV", category) is True
+
+
+def test_pension_end_by_loss_of_dependent_status_is_prev_event() -> None:
+    service = ClassificationService()
+    category, effect = service.classify_with_effect(
+        "Determina a cessação da cota em razão da perda da qualidade de dependente."
+    )
+    assert category == "PENSION"
+    assert effect == "ENDED"
+    assert category_allowed_for_scope("TOCANTINS_IGEPREV", category) is True
+
+
+def test_benefit_suspension_is_prev_event() -> None:
+    service = ClassificationService()
+    category, effect = service.classify_with_effect(
+        "Fica suspenso o pagamento do benefício de aposentadoria do segurado."
+    )
+    assert category == "RETIREMENT"
+    assert effect == "SUSPENDED"
+    assert category_allowed_for_scope("TOCANTINS_IGEPREV", category) is True
+
+
+def test_function_dispensation_and_designation_are_functional_only() -> None:
+    service = ClassificationService()
+
+    dispensation = service.classify("Fica dispensado o servidor da função de confiança.")
+    designation = service.classify("Fica designada a servidora para função de chefia.")
+
+    assert dispensation == "FUNCTION_DISPENSATION"
+    assert designation == "DESIGNATION"
+    assert category_allowed_for_scope("GURUPI_PREF", dispensation) is True
+    assert category_allowed_for_scope("GURUPI_PREF", designation) is True
+    assert category_allowed_for_scope("PALMAS_PREV", dispensation) is False
+    assert category_allowed_for_scope("PALMAS_PREV", designation) is False
 
 
 def test_iptu_mention_is_not_relevant() -> None:
