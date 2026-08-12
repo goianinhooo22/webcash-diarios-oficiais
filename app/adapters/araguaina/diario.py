@@ -18,6 +18,7 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
     api_base_url = "https://api-araguaina.barcodigital.com.br/api"
     storage_base_url = "https://api-araguaina.barcodigital.com.br/arquivo/"
     search_path = "/publico/site-institucional/busca"
+    calendar_path = "/publico/diario/calendario"
     user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
 
     def get_source_info(self) -> dict[str, object]:
@@ -72,9 +73,56 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         end_date: str,
         html_text: str | None = None,
     ) -> list[dict[str, object]]:
-        raise SourceStructureChangedError(
-            "Araguaína ainda não possui contrato validado para listar todas as edições por período"
+        if html_text is not None:
+            raise SourceStructureChangedError("Fixture HTML não é suportada pelo adapter JSON de Araguaína")
+
+        start = self._parse_date(start_date)
+        end = self._parse_date(end_date)
+        if end.date() < start.date():
+            raise ValueError("Araguaína end_date must be on or after start_date")
+
+        results: list[dict[str, object]] = []
+        seen: set[str] = set()
+
+        year = start.year
+        month = start.month
+        while (year, month) <= (end.year, end.month):
+            payload = self._request_json(self._build_calendar_url(month, year))
+            for item in self._calendar_items(payload):
+                parsed = self._parse_diario_item(item)
+                if parsed is None:
+                    continue
+
+                publication_date = parsed["publication_date"]
+                assert isinstance(publication_date, datetime)
+                if not (start.date() <= publication_date.date() <= end.date()):
+                    continue
+
+                dedupe_key = str(parsed.get("edition_id") or "").strip()
+                if not dedupe_key:
+                    dedupe_key = (
+                        f"{parsed.get('edition_number')}|"
+                        f"{publication_date.date().isoformat()}|"
+                        f"{parsed.get('source_record_id')}"
+                    )
+                if dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
+                results.append(parsed)
+
+            if month == 12:
+                year += 1
+                month = 1
+            else:
+                month += 1
+
+        results.sort(
+            key=lambda item: (
+                item.get("publication_date") or datetime.min,
+                str(item.get("edition_number") or ""),
+            )
         )
+        return results
 
     def get_edition_metadata(self, edition_id: str) -> dict[str, object]:
         return {
@@ -151,6 +199,52 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
             "file_url": raw.get("file_url"),
             "edition_id": raw.get("edition_id"),
         }
+
+    def _calendar_items(self, payload: Any) -> list[dict[str, Any]]:
+        # O frontend oficial usa o retorno como mapa por YYYY-MM-DD:
+        # diarios["2026-08-05"] -> [edicoes daquele dia].
+        # Em APIs PHP/Laravel, um mapa vazio pode ser serializado como [].
+        if payload == []:
+            return []
+        if not isinstance(payload, dict):
+            raise SourceStructureChangedError(
+                "Resposta do calendário de Araguaína não é um mapa por data"
+            )
+
+        items: list[dict[str, Any]] = []
+        for date_key, day_editions in payload.items():
+            try:
+                date_from_key = self._parse_date(str(date_key))
+            except ValueError as exc:
+                raise SourceStructureChangedError(
+                    f"Calendário de Araguaína retornou chave de data inválida: {date_key}"
+                ) from exc
+
+            if day_editions in (None, []):
+                continue
+            if not isinstance(day_editions, list):
+                raise SourceStructureChangedError(
+                    f"Calendário de Araguaína retornou edições inválidas para {date_key}"
+                )
+
+            for raw_item in day_editions:
+                if not isinstance(raw_item, dict):
+                    raise SourceStructureChangedError(
+                        f"Calendário de Araguaína retornou item inválido para {date_key}"
+                    )
+                item = dict(raw_item)
+                if self._first_value(
+                    item,
+                    "data_publicacao",
+                    "data",
+                    "publicado_em",
+                    "created_at",
+                    "data_edicao",
+                ) is None:
+                    item["data"] = date_from_key.strftime("%Y-%m-%d")
+                items.append(item)
+
+        return items
 
     def _parse_diario_item(self, item: dict[str, Any]) -> dict[str, object] | None:
         edition_number = self._first_value(item, "edicao", "numero_edicao", "numero", "edition")
@@ -259,6 +353,12 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
 
     def _build_search_url(self, query: str) -> str:
         return f"{self.api_base_url}{self.search_path}?{urlencode({'termo': query})}"
+
+    def _build_calendar_url(self, month: int, year: int) -> str:
+        return (
+            f"{self.api_base_url}{self.calendar_path}?"
+            f"{urlencode({'mes': f'{month:02d}', 'ano': year})}"
+        )
 
     def _request_json(self, url: str) -> Any:
         configure_system_trust_store()
