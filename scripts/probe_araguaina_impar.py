@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import re
+import json
 import sys
-from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import requests
 
@@ -16,32 +16,59 @@ from app.core.config import settings
 from app.core.tls import configure_system_trust_store
 
 
-BASE_URL = "https://impar.araguaina.to.gov.br/"
-PAGES = (
-    "ato_aposentadoria_pensao/home",
-    "beneficio_concedido/home",
-)
 USER_AGENT = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
-KEYWORDS = (
-    "ato_aposentadoria_pensao",
-    "beneficio_concedido",
-    "aposentadoria",
-    "pensao",
-    "pensão",
-    "beneficio",
-    "benefício",
-    "datatable",
-    "ajax",
-    "ano",
-    "mes",
-    "mês",
+TARGETS = (
+    (
+        "ATOS_APOSENTADORIA_PENSAO",
+        "https://impar.araguaina.to.gov.br/modulos/ato_aposentadoria_pensao/home.ajax.php",
+    ),
+    (
+        "BENEFICIOS_CONCEDIDOS",
+        "https://impar.araguaina.to.gov.br/modulos/beneficio_concedido/home.ajax.php",
+    ),
 )
+YEARS = ("2026", "2025")
+
+
+class TableParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[str]] = []
+        self._in_row = False
+        self._in_cell = False
+        self._cell_parts: list[str] = []
+        self._row_cells: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if tag == "tr":
+            self._in_row = True
+            self._row_cells = []
+        elif tag in {"td", "th"} and self._in_row:
+            self._in_cell = True
+            self._cell_parts = []
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag in {"td", "th"} and self._in_row and self._in_cell:
+            self._row_cells.append(" ".join("".join(self._cell_parts).split()))
+            self._cell_parts = []
+            self._in_cell = False
+        elif tag == "tr" and self._in_row:
+            if any(cell for cell in self._row_cells):
+                self.rows.append(self._row_cells[:])
+            self._in_row = False
+            self._in_cell = False
+            self._row_cells = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_cell:
+            self._cell_parts.append(data)
 
 
 def _validate_impar_url(url: str) -> str:
     parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or host not in {
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in {
         "impar.araguaina.to.gov.br",
         "www.impar.araguaina.to.gov.br",
     }:
@@ -49,146 +76,65 @@ def _validate_impar_url(url: str) -> str:
     return url
 
 
-def _fetch(url: str) -> str:
-    response = requests.get(
+def _post_table(url: str, year: str) -> str:
+    pesquisa = {
+        "pesquisa": "",
+        "ano": year,
+        "mes": "",
+    }
+    response = requests.post(
         _validate_impar_url(url),
-        headers={"User-Agent": USER_AGENT},
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html, */*; q=0.01",
+            "X-Requested-With": "XMLHttpRequest",
+        },
+        data={"pesquisa": json.dumps(pesquisa, ensure_ascii=False)},
         timeout=max(settings.adapter_timeout_seconds, 30),
     )
     response.raise_for_status()
     return response.text
 
 
-def _compact(text: str) -> str:
-    return " ".join(unescape(text).split())
-
-
-def _script_urls(html: str, page_url: str) -> list[str]:
-    urls: list[str] = []
-    for src in re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', html, flags=re.IGNORECASE):
-        absolute = urljoin(page_url, unescape(src))
-        try:
-            _validate_impar_url(absolute)
-        except ValueError:
-            continue
-        if absolute not in urls:
-            urls.append(absolute)
-    return urls
-
-
-def _form_contexts(html: str) -> list[str]:
-    contexts: list[str] = []
-    for match in re.finditer(r"<form\b[^>]*>", html, flags=re.IGNORECASE):
-        start = match.start()
-        end_match = re.search(r"</form\s*>", html[match.end():], flags=re.IGNORECASE)
-        end = match.end() + (end_match.end() if end_match else 1800)
-        snippet = _compact(html[start:min(len(html), end)])
-        low = snippet.lower()
-        if any(keyword.lower() in low for keyword in KEYWORDS):
-            contexts.append(snippet[:3000])
-    return list(dict.fromkeys(contexts))
-
-
-def _interesting_contexts(text: str, label: str) -> list[str]:
-    contexts: list[str] = []
-    patterns = (
-        r"\$\.ajax\s*\(",
-        r"\$\.get\s*\(",
-        r"\$\.post\s*\(",
-        r'''ajax\s*:\s*["']''',
-        r'''url\s*:\s*["']''',
-        r"fetch\s*\(",
-        r"DataTable\s*\(",
-        r"datatable\s*\(",
-    )
-    for pattern in patterns:
-        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
-            start = max(0, match.start() - 500)
-            end = min(len(text), match.start() + 2200)
-            snippet = _compact(text[start:end])
-            low = snippet.lower()
-            if any(keyword.lower() in low for keyword in KEYWORDS):
-                contexts.append(f"{label} :: {snippet}")
-    return list(dict.fromkeys(contexts))
-
-
-def _route_strings(text: str, label: str) -> list[str]:
-    routes: list[str] = []
-    for value in re.findall(r'["\']([^"\']{2,320})["\']', text):
-        compact = _compact(value)
-        low = compact.lower()
-        if any(keyword.lower() in low for keyword in KEYWORDS) and (
-            compact.startswith("/")
-            or compact.startswith("http")
-            or "home" in low
-            or "listar" in low
-            or "pesquisar" in low
-            or "buscar" in low
-        ):
-            routes.append(f"{label} :: {compact}")
-    return list(dict.fromkeys(routes))
-
-
 def main() -> int:
     configure_system_trust_store()
-    fetched_any = False
+    total_rows = 0
 
-    for relative in PAGES:
-        page_url = urljoin(BASE_URL, relative)
-        print(f"PAGE_BEGIN: {page_url}")
-        try:
-            html = _fetch(page_url)
-        except Exception as exc:
-            print(f"PAGE_ERROR: {type(exc).__name__}: {exc}")
-            print("PAGE_END")
-            continue
+    for label, endpoint in TARGETS:
+        print(f"SOURCE_BEGIN: {label}")
+        print(f"ENDPOINT: {endpoint}")
+        source_has_rows = False
 
-        fetched_any = True
-        print(f"PAGE_BYTES: {len(html.encode('utf-8'))}")
-
-        print("FORMS_BEGIN")
-        forms = _form_contexts(html)
-        for item in forms[:8]:
-            print(item)
-        print("FORMS_END")
-
-        scripts = _script_urls(html, page_url)
-        print("SCRIPTS_BEGIN")
-        for script_url in scripts:
-            print(script_url)
-        print("SCRIPTS_END")
-
-        all_contexts: list[str] = []
-        all_routes: list[str] = []
-        all_contexts.extend(_interesting_contexts(html, "INLINE_HTML"))
-        all_routes.extend(_route_strings(html, "INLINE_HTML"))
-
-        for script_url in scripts:
+        for year in YEARS:
+            print(f"YEAR: {year}")
             try:
-                script_text = _fetch(script_url)
+                html = _post_table(endpoint, year)
             except Exception as exc:
-                print(f"SCRIPT_ERROR: {script_url} :: {type(exc).__name__}: {exc}")
+                print(f"REQUEST_ERROR: {type(exc).__name__}: {exc}")
                 continue
-            label = Path(urlparse(script_url).path).name or script_url
-            all_contexts.extend(_interesting_contexts(script_text, label))
-            all_routes.extend(_route_strings(script_text, label))
 
-        print("HTTP_CONTEXTS_BEGIN")
-        for item in list(dict.fromkeys(all_contexts))[:40]:
-            print(item)
-        print("HTTP_CONTEXTS_END")
+            print(f"HTML_BYTES: {len(html.encode('utf-8'))}")
+            parser = TableParser()
+            parser.feed(html)
+            print(f"TABLE_ROWS: {len(parser.rows)}")
 
-        print("ROUTE_STRINGS_BEGIN")
-        for item in list(dict.fromkeys(all_routes))[:40]:
-            print(item)
-        print("ROUTE_STRINGS_END")
-        print("PAGE_END")
+            for index, row in enumerate(parser.rows[:25], start=1):
+                print(f"ROW_{index}: " + " | ".join(row))
 
-    if not fetched_any:
-        print("RESULT: IMPAR_PAGES_NOT_FETCHED")
-        return 1
+            if parser.rows:
+                source_has_rows = True
+                total_rows += len(parser.rows)
+                break
 
-    print("RESULT: IMPAR_TABLE_HINTS_COLLECTED")
+        print(f"SOURCE_HAS_ROWS: {source_has_rows}")
+        print("SOURCE_END")
+
+    if total_rows == 0:
+        print("RESULT: NO_TABLE_ROWS_RETURNED")
+        return 2
+
+    print(f"TOTAL_ROWS_DISCOVERED: {total_rows}")
+    print("RESULT: IMPAR_TABLE_ROWS_COLLECTED")
     return 0
 
 
