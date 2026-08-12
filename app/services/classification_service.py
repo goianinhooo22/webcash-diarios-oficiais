@@ -72,15 +72,105 @@ def _is_retirement_act(normalized: str) -> bool:
         r"\bAPOSENTADORIA\s+CONCEDIDA\b",
         r"\bREVOGAD[AO]\s+(?:A\s+)?APOSENTADORIA\b",
         r"\bCASSAD[AO]\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bSUSPENS[AO]\w*\s+(?:DO\s+PAGAMENTO\s+DA\s+)?APOSENTADORIA\b",
+        r"\bRESTABELEC\w*\s+(?:O\s+PAGAMENTO\s+DA\s+)?APOSENTADORIA\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _is_pension_event(normalized: str) -> bool:
+    if any(
+        _contains_exact(normalized, term)
+        for term in ("PENSAO", "PENSIONISTA", "PENSIONISTAS")
+    ):
+        return True
+
+    dependent_end_patterns = (
+        r"\bPERDA\s+DA\s+QUALIDADE\s+DE\s+DEPENDENTE\b",
+        r"\bCESSA\w*\s+(?:A\s+)?COTA\s+(?:POR|DO)\s+DEPENDENTE\b",
+        r"\bEXTING\w*\s+(?:A\s+)?COTA\s+(?:POR|DO)\s+DEPENDENTE\b",
+        r"\bPENSIONISTA\s+TEMPORARI[OA]\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in dependent_end_patterns)
+
+
+def _is_direct_death_event(normalized: str) -> bool:
+    """Reconhece falecimento diretamente ligado ao vínculo/benefício pesquisado.
+
+    Evita classificar como DEATH toda pensão por morte apenas porque o ato
+    menciona o óbito do instituidor.
+    """
+    patterns = (
+        r"\bSERVIDOR(?:A)?\b.{0,100}\bFALECEU\b",
+        r"\bFALECID[OA]\b.{0,100}\bSERVIDOR(?:A)?\b",
+        r"\bVACANCIA\b.{0,160}\bFALECIMENTO\b",
+        r"\bCARGO\s+VAGO\b.{0,160}\bFALECIMENTO\b",
+        r"\bFALECIMENTO\b.{0,120}\bSERVIDOR(?:A)?\b",
+        r"\bOBITO\b.{0,120}\b(?:SERVIDOR(?:A)?|APOSENTAD[OA]|PENSIONISTA|BENEFICIARI[OA])\b",
+        r"\b(?:APOSENTAD[OA]|PENSIONISTA|BENEFICIARI[OA])\b.{0,120}\bOBITO\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _is_abandonment_event(normalized: str) -> bool:
+    patterns = (
+        r"\bABANDONO\s+DE\s+CARGO\b",
+        r"\bABANDONOU\s+(?:O\s+)?CARGO\b",
+        r"\bABANDONO\s+DO\s+CARGO\b",
+    )
+    if not any(re.search(pattern, normalized) for pattern in patterns):
+        return False
+
+    # Menção puramente hipotética não é evento funcional.
+    if re.search(r"\b(?:HIPOTESE|POSSIBILIDADE|CARACTERIZACAO)\b.{0,120}\bABANDONO\s+(?:DE|DO)\s+CARGO\b", normalized):
+        return False
+    return True
+
+
+def _is_suspension_event(normalized: str) -> bool:
+    patterns = (
+        r"\bSUSPEND(?:ER|E|A|IDO|IDA)\b.{0,180}\b(?:SERVIDOR(?:A)?|PAGAMENTO|BENEFICIO|PROVENTO|APOSENTADORIA|PENSAO)\b",
+        r"\bSUSPENSAO\b.{0,180}\b(?:DO\s+PAGAMENTO|DE\s+PAGAMENTO|DO\s+BENEFICIO|DA\s+APOSENTADORIA|DA\s+PENSAO|DO\s+SERVIDOR|DA\s+SERVIDORA)\b",
+        r"\bPENALIDADE\s+DE\s+SUSPENSAO\b",
+        r"\bFICA\s+SUSPENS[OA]\b.{0,180}\b(?:PAGAMENTO|BENEFICIO|PROVENTO|APOSENTADORIA|PENSAO)\b",
+    )
+    if any(re.search(pattern, normalized) for pattern in patterns):
+        return True
+    return False
+
+
+def _is_function_dispensation(normalized: str) -> bool:
+    patterns = (
+        r"\bDISPENSAR\b.{0,220}\b(?:SERVIDOR(?:A)?|FUNCAO|CARGO|ENCARGO|DESIGNACAO)\b",
+        r"\bFICA\s+DISPENSAD[OA]\b.{0,220}\b(?:FUNCAO|CARGO|ENCARGO|DESIGNACAO)\b",
+        r"\b(?:SERVIDOR(?:A)?|OCUPANTE)\b.{0,180}\bDISPENSAD[OA]\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _is_designation(normalized: str) -> bool:
+    patterns = (
+        r"\bDESIGNAR\b.{0,220}\b(?:SERVIDOR(?:A)?|FUNCAO|CARGO|ENCARGO)\b",
+        r"\bFICA\s+DESIGNAD[OA]\b.{0,220}\b(?:FUNCAO|CARGO|ENCARGO)\b",
+        r"\b(?:SERVIDOR(?:A)?|OCUPANTE)\b.{0,180}\bDESIGNAD[OA]\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _is_exclusion_event(normalized: str) -> bool:
+    patterns = (
+        r"\bEXCLUIR\b.{0,220}\b(?:SERVIDOR(?:A)?|QUADRO|FOLHA|CARGO|RELACAO)\b",
+        r"\bEXCLUID[OA]\b.{0,220}\b(?:QUADRO|FOLHA|CARGO|RELACAO)\b",
+        r"\b(?:SERVIDOR(?:A)?|BENEFICIARI[OA])\b.{0,180}\bEXCLUID[OA]\b",
     )
     return any(re.search(pattern, normalized) for pattern in patterns)
 
 
 def _relevant_leave_reason(normalized: str) -> str | None:
-    """Retorna o motivo de afastamento relevante definido pela regra de negócio.
+    """Retorna o motivo de licença/afastamento relevante para folha ativa.
 
-    A presença isolada de LICENCA/AFASTAMENTO não é suficiente. Só os sete
-    motivos autorizados abaixo produzem RELEVANT_LEAVE.
+    LICENCA/AFASTAMENTO isolados não bastam. A regra exige um dos motivos
+    funcionais definidos para reduzir falsos positivos em Diários Oficiais.
     """
     rules: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
@@ -89,6 +179,9 @@ def _relevant_leave_reason(normalized: str) -> str | None:
                 r"\bTRATAMENTO\s+(?:DA\s+PROPRIA\s+)?SAUDE\b",
                 r"\bLICENCA\s+(?:PARA\s+)?TRATAMENTO\s+DE\s+SAUDE\b",
                 r"\bAFASTAMENTO\s+(?:PARA\s+)?TRATAMENTO\s+DE\s+SAUDE\b",
+                r"\bLICENCA\s+MEDICA\b",
+                r"\bACIDENTE\s+EM\s+SERVICO\b",
+                r"\bDOENCA\s+PROFISSIONAL\b",
             ),
         ),
         (
@@ -104,6 +197,8 @@ def _relevant_leave_reason(normalized: str) -> str | None:
             (
                 r"\bLICENCA\s*[- ]?MATERNIDADE\b",
                 r"\bLICENCA\s*[- ]?PATERNIDADE\b",
+                r"\bLICENCA\s+(?:A\s+)?GESTANTE\b",
+                r"\bLICENCA\s+(?:A\s+)?ADOTANTE\b",
                 r"\bAFASTAMENTO\s+(?:POR\s+)?MATERNIDADE\b",
                 r"\bAFASTAMENTO\s+(?:POR\s+)?PATERNIDADE\b",
             ),
@@ -138,6 +233,20 @@ def _relevant_leave_reason(normalized: str) -> str | None:
                 r"\bACOMPANHAR\s+(?:O|A)?\s*CONJUGE\b",
                 r"\bACOMPANHAR\s+(?:O|A)?\s*COMPANHEIR[OA]\b",
                 r"\bMOTIVO\s+DE\s+AFASTAMENTO\s+DO\s+CONJUGE\b",
+            ),
+        ),
+        (
+            "MILITARY_SERVICE",
+            (
+                r"\bLICENCA\s+(?:PARA\s+O\s+)?SERVICO\s+MILITAR\b",
+                r"\bCONVOCACAO\s+PARA\s+O\s+SERVICO\s+MILITAR\b",
+            ),
+        ),
+        (
+            "POLITICAL_ACTIVITY",
+            (
+                r"\bLICENCA\s+(?:PARA\s+)?ATIVIDADE\s+POLITICA\b",
+                r"\bAFASTAMENTO\s+(?:PARA\s+)?ATIVIDADE\s+POLITICA\b",
             ),
         ),
     )
@@ -197,11 +306,18 @@ class ClassificationService:
             "DISMISSAL",
             "SEPARATION",
             "VACANCY",
+            "ABANDONMENT_OF_POSITION",
+            "DEATH",
+            "SUSPENSION",
             "RETIREMENT",
             "PENSION",
             "RELEVANT_LEAVE",
+            "CESSION",
             "MUNICIPAL_TO_STATE",
             "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT",
+            "FUNCTION_DISPENSATION",
+            "DESIGNATION",
+            "EXCLUSION",
         }
     )
 
@@ -212,14 +328,20 @@ class ClassificationService:
             return "EXONERATION"
         if _is_dismissal_act(normalized):
             return "DISMISSAL"
+        if _is_abandonment_event(normalized):
+            return "ABANDONMENT_OF_POSITION"
         if any(term in normalized for term in ["DESLIGAMENTO", "DESLIGAR", "DESLIGADO", "DESLIGADA"]):
             return "SEPARATION"
-        if any(term in normalized for term in ["VACANCIA", "DECLARAR VAGO", "DECLARAR VACANCIA", "CARGO VAGO", "FICA VAGO"]):
-            return "VACANCY"
         if _is_retirement_act(normalized):
             return "RETIREMENT"
-        if any(term in normalized for term in ["PENSAO", "PENSIONISTA", "BENEFICIO DE PENSAO"]):
+        if _is_pension_event(normalized):
             return "PENSION"
+        if _is_direct_death_event(normalized):
+            return "DEATH"
+        if any(term in normalized for term in ["VACANCIA", "DECLARAR VAGO", "DECLARAR VACANCIA", "CARGO VAGO", "FICA VAGO"]):
+            return "VACANCY"
+        if _is_suspension_event(normalized):
+            return "SUSPENSION"
         if _relevant_leave_reason(normalized) is not None:
             return "RELEVANT_LEAVE"
 
@@ -253,6 +375,13 @@ class ClassificationService:
             for term in ["CESSAO", "CEDIDO", "CEDIDA", "COLOCAR A DISPOSICAO", "A DISPOSICAO DE"]
         ):
             return "CESSION"
+
+        if _is_function_dispensation(normalized):
+            return "FUNCTION_DISPENSATION"
+        if _is_designation(normalized):
+            return "DESIGNATION"
+        if _is_exclusion_event(normalized):
+            return "EXCLUSION"
 
         if any(term in normalized for term in ["NOMEACAO", "NOMEAR", "NOMEADO", "NOMEADA", "E NOMEADO", "E NOMEADA"]):
             return "APPOINTMENT"
@@ -288,10 +417,43 @@ class ClassificationService:
             return category, "CANCELLED"
         if any(term in normalized for term in ["NEGADA", "NEGADO", "INDEFERIDA", "INDEFERIDO"]):
             return category, "DENIED"
+        if category == "SUSPENSION" or any(
+            term in normalized for term in ["SUSPENSA", "SUSPENSO", "SUSPENSAO", "SUSPENDER"]
+        ):
+            return category, "SUSPENDED"
+        if any(
+            term in normalized
+            for term in [
+                "RESTABELECIDA",
+                "RESTABELECIDO",
+                "RESTABELECIMENTO",
+                "REATIVADA",
+                "REATIVADO",
+                "REATIVACAO",
+            ]
+        ):
+            return category, "RESTORED"
+        if any(
+            term in normalized
+            for term in [
+                "ENCERRADA",
+                "ENCERRADO",
+                "ENCERRAMENTO",
+                "FINALIZADA",
+                "FINALIZADO",
+                "CESSADA",
+                "CESSADO",
+                "CESSACAO",
+                "EXTINTA",
+                "EXTINTO",
+                "EXTINCAO",
+                "TERMINO",
+                "PERDA DA QUALIDADE DE DEPENDENTE",
+            ]
+        ):
+            return category, "ENDED"
         if any(term in normalized for term in ["PRORROGADA", "PRORROGADO", "EXTENSAO"]):
             return category, "EXTENDED"
-        if any(term in normalized for term in ["ENCERRADA", "ENCERRADO", "FINALIZADA", "FINALIZADO"]):
-            return category, "ENDED"
         if any(term in normalized for term in ["ALTERADA", "ALTERADO", "MODIFICADA", "MODIFICADO"]):
             return category, "MODIFIED"
         if any(term in normalized for term in ["A PEDIDO", "SOLICITADA", "SOLICITADO", "REQUERIDA", "REQUERIDO", "PEDIDO DE"]):
