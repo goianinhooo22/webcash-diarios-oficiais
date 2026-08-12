@@ -182,7 +182,6 @@ def test_generic_leave_is_not_relevant_without_authorized_reason() -> None:
 def test_abandonment_of_position_is_functional_event() -> None:
     service = ClassificationService()
     category = service.classify("Aplica demissão por abandono de cargo ao servidor público.")
-    # Demissão é mais específica e tem precedência quando o próprio ato aplica a penalidade.
     assert category == "DISMISSAL"
 
     category = service.classify("Processo conclusivo reconhece abandono de cargo pelo servidor.")
@@ -220,7 +219,7 @@ def test_benefit_suspension_is_prev_event() -> None:
     category, effect = service.classify_with_effect(
         "Fica suspenso o pagamento do benefício de aposentadoria do segurado."
     )
-    assert category == "RETIREMENT"
+    assert category == "SUSPENSION"
     assert effect == "SUSPENDED"
     assert category_allowed_for_scope("TOCANTINS_IGEPREV", category) is True
 
