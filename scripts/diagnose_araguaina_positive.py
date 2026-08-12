@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,6 +11,7 @@ if str(ROOT) not in sys.path:
 from app.adapters.araguaina.diario import AraguainaDiarioAdapter
 from app.adapters.registry import category_allowed_for_scope
 from app.parsers.pdf_parser import PDFParser
+from app.services.candidate_discovery import discover_candidates
 from app.services.classification_service import ClassificationService
 from app.utils.names import normalize_name
 
@@ -31,6 +33,16 @@ def _find_excerpt(page_text: str, person_name: str) -> str | None:
     return None
 
 
+def _parse_cli_date(value: str) -> datetime:
+    text = value.strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    raise ValueError(f"Invalid CLI date: {value}")
+
+
 def main() -> int:
     name = sys.argv[1].strip() if len(sys.argv) > 1 else DEFAULT_NAME
     start_date = sys.argv[2].strip() if len(sys.argv) > 2 else DEFAULT_START
@@ -44,21 +56,23 @@ def main() -> int:
     print(f"PERIOD: {start_date} .. {end_date}")
 
     try:
-        candidates = adapter.search_remote(name, start_date, end_date)
+        start_dt = _parse_cli_date(start_date)
+        end_dt = _parse_cli_date(end_date)
+        candidates = discover_candidates(adapter, name, start_dt, end_dt)
     except Exception as exc:
-        print("SEARCH_STATUS: ERROR")
+        print("DISCOVERY_STATUS: ERROR")
         print(f"ERROR_TYPE: {type(exc).__name__}")
         print(f"ERROR: {exc}")
         return 1
 
-    print("SEARCH_STATUS: OK")
+    print("DISCOVERY_STATUS: OK")
     print(f"CANDIDATES: {len(candidates)}")
     if not candidates:
         print("RESULT: NO_CANDIDATE_FOR_KNOWN_POSITIVE")
         return 2
 
     found_any = False
-    for index, candidate in enumerate(candidates[:5], start=1):
+    for index, candidate in enumerate(candidates[:10], start=1):
         metadata = adapter.normalize_metadata(candidate)
         edition_id = str(metadata.get("edition_id") or "")
         print(f"CANDIDATE_{index}_EDITION: {metadata.get('edition_number')}")
