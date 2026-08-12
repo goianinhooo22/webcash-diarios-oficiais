@@ -21,19 +21,40 @@ class SearchScope:
     relevant_categories: frozenset[str]
 
 
+# Folha ativa: fatos funcionais que podem alterar vínculo, exercício, lotação,
+# pagamento ou permanência do servidor. Eventos genéricos/operacionais não
+# entram aqui apenas por aparecerem em planilhas internas.
 FUNCTIONAL_CATEGORIES = frozenset(
     {
         "EXONERATION",
         "DISMISSAL",
         "SEPARATION",
         "VACANCY",
+        "ABANDONMENT_OF_POSITION",
+        "DEATH",
+        "SUSPENSION",
         "RELEVANT_LEAVE",
+        "CESSION",
         "MUNICIPAL_TO_STATE",
         "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT",
+        "FUNCTION_DISPENSATION",
+        "DESIGNATION",
+        "EXCLUSION",
     }
 )
 
-PREVIDENCIARY_CATEGORIES = frozenset({"RETIREMENT", "PENSION"})
+# Previdência: fatos que podem alterar a existência, continuidade ou pagamento
+# do benefício. Não herdamos automaticamente licenças, cessões ou designações
+# da folha ativa.
+PREVIDENCIARY_CATEGORIES = frozenset(
+    {
+        "RETIREMENT",
+        "PENSION",
+        "DEATH",
+        "SUSPENSION",
+        "EXCLUSION",
+    }
+)
 
 
 SEARCH_SCOPES: dict[str, SearchScope] = {
