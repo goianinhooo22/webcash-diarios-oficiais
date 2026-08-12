@@ -24,6 +24,78 @@ def _normalize_for_classification(text: str) -> str:
     return _SPACED_WORD_RE.sub(collapse, normalized)
 
 
+def _contains_exact(normalized: str, term: str) -> bool:
+    """Procura palavra/frase sem aceitar substrings acidentais.
+
+    Exemplo importante: ``CESSAO`` não pode casar dentro de ``CONCESSAO``.
+    """
+    return bool(
+        re.search(
+            rf"(?<![A-Z0-9]){re.escape(term)}(?![A-Z0-9])",
+            normalized,
+        )
+    )
+
+
+def _is_dismissal_act(normalized: str) -> bool:
+    if any(_contains_exact(normalized, term) for term in ("DEMITIR", "DEMITIDO", "DEMITIDA")):
+        return True
+
+    # A palavra "demissão" aparece com frequência em fundamentos, hipóteses e
+    # negativas. Para virar resultado funcional, exigimos linguagem de ato.
+    patterns = (
+        r"\bPENA\s+DE\s+DEMISSAO\b",
+        r"\bPENALIDADE\s+DE\s+DEMISSAO\b",
+        r"\b(?:APLICAR|APLICA|APLICADA|APLICADO|DECRETA|DETERMINA|RESOLVE)\b.{0,120}\bDEMISSAO\b",
+        r"\bDISPOE\s+SOBRE\s+(?:A\s+)?DEMISSAO\b",
+        r"\bDEMISSAO\s+(?:DO|DA|DE)\s+SERVIDOR(?:A)?\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _movement_targets_state(normalized: str) -> bool:
+    movement_actions = (
+        "CESSAO",
+        "CEDIDO",
+        "CEDIDA",
+        "REQUISICAO",
+        "REQUISITADO",
+        "REQUISITADA",
+        "A DISPOSICAO",
+        "TRANSFERENCIA",
+        "TRANSFERIDO",
+        "TRANSFERIDA",
+    )
+    state_targets = (
+        "AO ESTADO",
+        "PARA O ESTADO",
+        "DO ESTADO",
+        "ESTADO DO TOCANTINS",
+        "GOVERNO DO ESTADO",
+        "SECRETARIA DE ESTADO",
+        "PODER EXECUTIVO ESTADUAL",
+    )
+
+    # O destino estadual precisa estar linguisticamente próximo da ação de
+    # movimentação. Isso evita usar o cabeçalho genérico "Estado do Tocantins"
+    # para transformar uma cessão municipal em MUNICIPAL_TO_STATE.
+    for action in movement_actions:
+        action_pattern = re.escape(action)
+        for target in state_targets:
+            target_pattern = re.escape(target)
+            if re.search(
+                rf"(?<![A-Z0-9]){action_pattern}(?![A-Z0-9]).{{0,320}}(?<![A-Z0-9]){target_pattern}(?![A-Z0-9])",
+                normalized,
+            ):
+                return True
+            if re.search(
+                rf"(?<![A-Z0-9]){target_pattern}(?![A-Z0-9]).{{0,160}}(?<![A-Z0-9]){action_pattern}(?![A-Z0-9])",
+                normalized,
+            ):
+                return True
+    return False
+
+
 class ClassificationService:
     RELEVANT_CATEGORIES = frozenset(
         {
@@ -44,7 +116,7 @@ class ClassificationService:
 
         if any(term in normalized for term in ["EXONERACAO", "EXONERAR", "EXONERADO", "EXONERADA"]):
             return "EXONERATION"
-        if any(term in normalized for term in ["DEMITIR", "DEMITIDO", "DEMITIDA", "DEMISSAO"]):
+        if _is_dismissal_act(normalized):
             return "DISMISSAL"
         if any(term in normalized for term in ["DESLIGAMENTO", "DESLIGAR", "DESLIGADO", "DESLIGADA"]):
             return "SEPARATION"
@@ -69,18 +141,10 @@ class ClassificationService:
             "TRANSFERIDO",
             "TRANSFERIDA",
         ]
-        state_targets = [
-            "AO ESTADO",
-            "DO ESTADO",
-            "ESTADO DO TOCANTINS",
-            "GOVERNO DO ESTADO",
-            "SECRETARIA DE ESTADO",
-            "PODER EXECUTIVO ESTADUAL",
-        ]
         municipality_signals = ["MUNICIPIO", "MUNICIPAL", "PREFEITURA"]
 
-        has_movement_action = any(term in normalized for term in movement_actions)
-        has_state_target = any(term in normalized for term in state_targets)
+        has_movement_action = any(_contains_exact(normalized, term) for term in movement_actions)
+        has_state_target = _movement_targets_state(normalized)
         has_municipality_context = any(term in normalized for term in municipality_signals)
 
         if has_movement_action and has_state_target and has_municipality_context:
@@ -88,9 +152,12 @@ class ClassificationService:
         if has_movement_action and has_state_target:
             return "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT"
 
-        if any(term in normalized for term in ["REQUISICAO", "REQUISITADO", "REQUISITADA"]):
+        if any(_contains_exact(normalized, term) for term in ["REQUISICAO", "REQUISITADO", "REQUISITADA"]):
             return "REQUISITION"
-        if any(term in normalized for term in ["CESSAO", "CEDIDO", "CEDIDA", "COLOCAR A DISPOSICAO", "A DISPOSICAO DE"]):
+        if any(
+            _contains_exact(normalized, term)
+            for term in ["CESSAO", "CEDIDO", "CEDIDA", "COLOCAR A DISPOSICAO", "A DISPOSICAO DE"]
+        ):
             return "CESSION"
 
         if any(term in normalized for term in ["NOMEACAO", "NOMEAR", "NOMEADO", "NOMEADA", "E NOMEADO", "E NOMEADA"]):
