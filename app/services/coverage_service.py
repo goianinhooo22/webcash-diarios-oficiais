@@ -73,6 +73,12 @@ def resolve_requested_sources(
             "Convênio fora da cobertura autorizada: " + ", ".join(outside_catalog)
         )
 
+    disabled_requested = [source for source in requested if source not in enabled_target_codes]
+    if disabled_requested:
+        raise ValueError(
+            "Convênio não está habilitado para pesquisa: " + ", ".join(disabled_requested)
+        )
+
     if unknown_convenio and requested:
         raise ValueError(
             "Quando unknown_convenio=true, não envie sources. "
@@ -87,9 +93,9 @@ def resolve_requested_sources(
     if requested:
         return requested, "SELECTED_CONVENIOS"
 
-    if not enabled_target_codes:
-        raise ValueError("Nenhum convênio da cobertura autorizada está habilitado para pesquisa.")
-    return enabled_target_codes, "ALL_ENABLED_DEFAULT"
+    raise ValueError(
+        "Informe pelo menos um convênio em sources ou use unknown_convenio=true quando o convênio for desconhecido."
+    )
 
 
 def build_coverage_summary(
