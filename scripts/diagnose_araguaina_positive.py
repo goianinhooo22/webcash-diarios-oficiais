@@ -85,7 +85,9 @@ def main() -> int:
         return 2
 
     found_any = False
-    for index, candidate in enumerate(candidates[:10], start=1):
+    scanned = 0
+    for index, candidate in enumerate(candidates, start=1):
+        scanned += 1
         metadata = adapter.normalize_metadata(candidate)
         edition_id = str(metadata.get("edition_id") or "")
         print(f"CANDIDATE_{index}_EDITION: {metadata.get('edition_number')}")
@@ -124,6 +126,8 @@ def main() -> int:
 
         if found_any:
             break
+
+    print(f"CANDIDATES_SCANNED: {scanned}")
 
     if not found_any:
         print("RESULT: CANDIDATE_FOUND_BUT_NAME_NOT_FOUND_IN_PDF")
