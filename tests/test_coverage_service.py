@@ -48,6 +48,8 @@ def test_catalog_distinguishes_enabled_implemented_disabled_and_planned() -> Non
     assert by_code["TOCANTINS_IGEPREV"]["implementation_status"] == "IMPLEMENTED_DISABLED"
     assert by_code["ARAGUAINA_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
     assert by_code["ARAGUAINA_PREV"]["implementation_status"] == "IMPLEMENTED_DISABLED"
+    assert by_code["GURUPI_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
+    assert by_code["GURUPI_PREV"]["implementation_status"] == "PLANNED"
     assert by_code["CARIRI_PREF"]["implementation_status"] == "PLANNED"
 
 
@@ -70,6 +72,8 @@ def test_coverage_summary_never_claims_unsearched_scopes_were_negative() -> None
     assert "TOCANTINS_IGEPREV" in summary["enabled_but_not_searched"]
     assert "ARAGUAINA_PREF" in summary["implemented_but_disabled"]
     assert "ARAGUAINA_PREV" in summary["implemented_but_disabled"]
+    assert "GURUPI_PREF" in summary["implemented_but_disabled"]
+    assert "GURUPI_PREV" in summary["not_implemented_yet"]
     assert "CARIRI_PREF" in summary["not_implemented_yet"]
     assert "ARAGUAINA_PREF" not in summary["not_implemented_yet"]
     assert "TOCANTINS_SECAD" not in summary["not_implemented_yet"]
@@ -94,3 +98,5 @@ def test_coverage_summary_lists_implemented_disabled_when_environment_disables_t
     assert "TOCANTINS_IGEPREV" in summary["implemented_but_disabled"]
     assert "ARAGUAINA_PREF" in summary["implemented_but_disabled"]
     assert "ARAGUAINA_PREV" in summary["implemented_but_disabled"]
+    assert "GURUPI_PREF" in summary["implemented_but_disabled"]
+    assert "GURUPI_PREV" in summary["not_implemented_yet"]
