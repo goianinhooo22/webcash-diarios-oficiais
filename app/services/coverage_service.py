@@ -13,6 +13,8 @@ TARGET_SCOPE_CATALOG: tuple[dict[str, str], ...] = (
     {"code": "PALMAS_PREV", "name": "Palmas - PREVIPALMAS", "group": "Palmas", "entity_type": "PREV"},
     {"code": "TOCANTINS_SECAD", "name": "Estado do Tocantins - SECAD", "group": "Estado do Tocantins", "entity_type": "STATE_ADMIN"},
     {"code": "TOCANTINS_IGEPREV", "name": "Estado do Tocantins - IGEPREV", "group": "Estado do Tocantins", "entity_type": "STATE_PREV"},
+    {"code": "GURUPI_PREF", "name": "Gurupi - Prefeitura", "group": "Gurupi", "entity_type": "PREF"},
+    {"code": "GURUPI_PREV", "name": "Gurupi - Gurupi Prev", "group": "Gurupi", "entity_type": "PREV"},
     {"code": "CARIRI_PREF", "name": "Cariri - Prefeitura", "group": "Cariri", "entity_type": "PREF"},
     {"code": "CARIRI_PREV", "name": "Cariri - Previdência", "group": "Cariri", "entity_type": "PREV"},
     {"code": "SAO_JOSE_DOS_CAMPOS_PREF", "name": "São José dos Campos - Prefeitura", "group": "São José dos Campos", "entity_type": "PREF"},
