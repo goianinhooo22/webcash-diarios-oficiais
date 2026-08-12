@@ -6,6 +6,7 @@ import json
 import re
 from datetime import date, datetime
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -23,6 +24,7 @@ _JOB_ID_RE = re.compile(r"^gurupi-bulk-[a-f0-9]{32}$")
 
 
 class GurupiBulkSearchRequest(BaseModel):
+    convenio: Literal["GURUPI_PREF"] = "GURUPI_PREF"
     names: list[str] = Field(min_length=1, max_length=500)
     start_date: date
     end_date: date
@@ -129,6 +131,7 @@ def create_gurupi_bulk_search(
     job_id = f"gurupi-bulk-{uuid4().hex}"
     state = {
         "job_id": job_id,
+        "convenio": payload.convenio,
         "scope": "GURUPI_PREF",
         "status": "PENDING",
         "progress_percentage": 0,
