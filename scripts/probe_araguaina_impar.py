@@ -4,7 +4,7 @@ import json
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.tls import configure_system_trust_store
 
 
+BASE_URL = "https://impar.araguaina.to.gov.br/"
 USER_AGENT = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
 TARGETS = (
     (
@@ -27,7 +28,7 @@ TARGETS = (
         "https://impar.araguaina.to.gov.br/modulos/beneficio_concedido/home.ajax.php",
     ),
 )
-YEARS = ("2026", "2025")
+YEARS = tuple(str(year) for year in range(2026, 2019, -1))
 
 
 class TableParser(HTMLParser):
@@ -37,6 +38,7 @@ class TableParser(HTMLParser):
         self._in_row = False
         self._in_cell = False
         self._cell_parts: list[str] = []
+        self._cell_links: list[str] = []
         self._row_cells: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -47,12 +49,23 @@ class TableParser(HTMLParser):
         elif tag in {"td", "th"} and self._in_row:
             self._in_cell = True
             self._cell_parts = []
+            self._cell_links = []
+        elif tag == "a" and self._in_cell:
+            href = dict(attrs).get("href")
+            if href:
+                self._cell_links.append(urljoin(BASE_URL, href))
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
         if tag in {"td", "th"} and self._in_row and self._in_cell:
-            self._row_cells.append(" ".join("".join(self._cell_parts).split()))
+            text = " ".join("".join(self._cell_parts).split())
+            links = list(dict.fromkeys(self._cell_links))
+            if links:
+                link_text = ", ".join(links)
+                text = f"{text} [LINK: {link_text}]" if text else f"[LINK: {link_text}]"
+            self._row_cells.append(text)
             self._cell_parts = []
+            self._cell_links = []
             self._in_cell = False
         elif tag == "tr" and self._in_row:
             if any(cell for cell in self._row_cells):
@@ -96,9 +109,27 @@ def _post_table(url: str, year: str) -> str:
     return response.text
 
 
+def _is_header_row(row: list[str]) -> bool:
+    normalized = [cell.casefold().strip() for cell in row]
+    return bool(normalized) and normalized[0] in {"mês", "mes"}
+
+
+def _is_empty_message_row(row: list[str]) -> bool:
+    text = " ".join(row).casefold()
+    return "nenhum registro encontrado" in text
+
+
+def _data_rows(rows: list[list[str]]) -> list[list[str]]:
+    return [
+        row
+        for row in rows
+        if not _is_header_row(row) and not _is_empty_message_row(row)
+    ]
+
+
 def main() -> int:
     configure_system_trust_store()
-    total_rows = 0
+    total_data_rows = 0
 
     for label, endpoint in TARGETS:
         print(f"SOURCE_BEGIN: {label}")
@@ -116,25 +147,28 @@ def main() -> int:
             print(f"HTML_BYTES: {len(html.encode('utf-8'))}")
             parser = TableParser()
             parser.feed(html)
-            print(f"TABLE_ROWS: {len(parser.rows)}")
+            data_rows = _data_rows(parser.rows)
+            print(f"PARSED_ROWS: {len(parser.rows)}")
+            print(f"DATA_ROWS: {len(data_rows)}")
 
-            for index, row in enumerate(parser.rows[:25], start=1):
-                print(f"ROW_{index}: " + " | ".join(row))
+            for index, row in enumerate(data_rows[:25], start=1):
+                print(f"DATA_ROW_{index}: " + " | ".join(row))
 
-            if parser.rows:
+            if data_rows:
                 source_has_rows = True
-                total_rows += len(parser.rows)
+                total_data_rows += len(data_rows)
+                print(f"FIRST_YEAR_WITH_DATA: {year}")
                 break
 
-        print(f"SOURCE_HAS_ROWS: {source_has_rows}")
+        print(f"SOURCE_HAS_DATA_ROWS: {source_has_rows}")
         print("SOURCE_END")
 
-    if total_rows == 0:
-        print("RESULT: NO_TABLE_ROWS_RETURNED")
+    if total_data_rows == 0:
+        print("RESULT: NO_REAL_TABLE_ROWS_FOUND_2020_2026")
         return 2
 
-    print(f"TOTAL_ROWS_DISCOVERED: {total_rows}")
-    print("RESULT: IMPAR_TABLE_ROWS_COLLECTED")
+    print(f"TOTAL_DATA_ROWS_DISCOVERED: {total_data_rows}")
+    print("RESULT: IMPAR_REAL_TABLE_ROWS_COLLECTED")
     return 0
 
 
