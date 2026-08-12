@@ -9,13 +9,7 @@ _SPACED_WORD_RE = re.compile(r"(?<![A-Z0-9])(?:[A-Z]\s+){3,}[A-Z](?![A-Z0-9])")
 
 
 def _normalize_for_classification(text: str) -> str:
-    """Normaliza texto e recompõe palavras diagramadas com letras espaçadas.
-
-    Alguns Diários Oficiais publicam o verbo principal do ato como
-    ``E X O N E R A R`` ou ``A P O S E N T A R``. A extração do PDF preserva
-    esses espaços, então o classificador precisa reconstruir apenas sequências
-    longas de letras isoladas. A normalização de nomes não é alterada.
-    """
+    """Normaliza texto e recompõe palavras diagramadas com letras espaçadas."""
     normalized = normalize_text(text)
 
     def collapse(match: re.Match[str]) -> str:
@@ -25,10 +19,6 @@ def _normalize_for_classification(text: str) -> str:
 
 
 def _contains_exact(normalized: str, term: str) -> bool:
-    """Procura palavra/frase sem aceitar substrings acidentais.
-
-    Exemplo importante: ``CESSAO`` não pode casar dentro de ``CONCESSAO``.
-    """
     return bool(
         re.search(
             rf"(?<![A-Z0-9]){re.escape(term)}(?![A-Z0-9])",
@@ -41,7 +31,6 @@ def _is_dismissal_act(normalized: str) -> bool:
     if any(_contains_exact(normalized, term) for term in ("DEMITIR", "DEMITIDO", "DEMITIDA")):
         return True
 
-    # Expressões fortes de aplicação efetiva da penalidade continuam valendo.
     strong_patterns = (
         r"\bPENA\s+DE\s+DEMISSAO\b",
         r"\bPENALIDADE\s+DE\s+DEMISSAO\b",
@@ -51,8 +40,6 @@ def _is_dismissal_act(normalized: str) -> bool:
     if any(re.search(pattern, normalized) for pattern in strong_patterns):
         return True
 
-    # "Demissão" também aparece em fundamentos, hipóteses, prescrições e
-    # negativas. Esses contextos não representam um ato de desligamento.
     hypothetical_or_negative_patterns = (
         r"\bNAO\s+SENDO\s+(?:MAIS\s+)?POSSIVEL\b.{0,220}\bDEMISSAO\b",
         r"\bNAO\s+(?:E|ERA|FOI|SERA|SERIA)?\s*POSSIVEL\b.{0,220}\bDEMISSAO\b",
@@ -64,10 +51,101 @@ def _is_dismissal_act(normalized: str) -> bool:
     if any(re.search(pattern, normalized) for pattern in hypothetical_or_negative_patterns):
         return False
 
-    action_patterns = (
-        r"\b(?:APLICAR|APLICA|APLICADA|APLICADO|DECRETA|DETERMINA|RESOLVE)\b.{0,120}\bDEMISSAO\b",
+    return bool(
+        re.search(
+            r"\b(?:APLICAR|APLICA|APLICADA|APLICADO|DECRETA|DETERMINA|RESOLVE)\b.{0,120}\bDEMISSAO\b",
+            normalized,
+        )
     )
-    return any(re.search(pattern, normalized) for pattern in action_patterns)
+
+
+def _is_retirement_act(normalized: str) -> bool:
+    """Distingue aposentadoria efetiva de mera menção a requisito previdenciário."""
+    if _contains_exact(normalized, "APOSENTAR"):
+        return True
+
+    patterns = (
+        r"\bFICA\s+APOSENTAD[OA]\b",
+        r"\bCONCEDER\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bCONCEDE\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bCONCEDID[AO]\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bAPOSENTADORIA\s+CONCEDIDA\b",
+        r"\bREVOGAD[AO]\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bCASSAD[AO]\s+(?:A\s+)?APOSENTADORIA\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _relevant_leave_reason(normalized: str) -> str | None:
+    """Retorna o motivo de afastamento relevante definido pela regra de negócio.
+
+    A presença isolada de LICENCA/AFASTAMENTO não é suficiente. Só os sete
+    motivos autorizados abaixo produzem RELEVANT_LEAVE.
+    """
+    rules: tuple[tuple[str, tuple[str, ...]], ...] = (
+        (
+            "HEALTH_TREATMENT",
+            (
+                r"\bTRATAMENTO\s+(?:DA\s+PROPRIA\s+)?SAUDE\b",
+                r"\bLICENCA\s+(?:PARA\s+)?TRATAMENTO\s+DE\s+SAUDE\b",
+                r"\bAFASTAMENTO\s+(?:PARA\s+)?TRATAMENTO\s+DE\s+SAUDE\b",
+            ),
+        ),
+        (
+            "FAMILY_ILLNESS",
+            (
+                r"\bDOENCA\s+(?:EM|DE)\s+(?:PESSOA\s+DA\s+)?FAMILIA\b",
+                r"\bMOTIVO\s+DE\s+DOENCA\s+(?:EM|DE)\s+(?:PESSOA\s+DA\s+)?FAMILIA\b",
+                r"\bACOMPANHAMENTO\s+DE\s+FAMILIAR\s+DOENTE\b",
+            ),
+        ),
+        (
+            "MATERNITY_PATERNITY",
+            (
+                r"\bLICENCA\s*[- ]?MATERNIDADE\b",
+                r"\bLICENCA\s*[- ]?PATERNIDADE\b",
+                r"\bAFASTAMENTO\s+(?:POR\s+)?MATERNIDADE\b",
+                r"\bAFASTAMENTO\s+(?:POR\s+)?PATERNIDADE\b",
+            ),
+        ),
+        (
+            "TRAINING",
+            (
+                r"\bLICENCA\s+(?:PARA\s+)?CAPACITACAO\b",
+                r"\bAFASTAMENTO\s+(?:PARA\s+)?CAPACITACAO\b",
+            ),
+        ),
+        (
+            "PRIVATE_INTEREST",
+            (
+                r"\bINTERESSE\s+PARTICULAR\b",
+                r"\bINTERESSES\s+PARTICULARES\b",
+                r"\bTRATAR\s+DE\s+INTERESSES\s+PARTICULARES\b",
+            ),
+        ),
+        (
+            "CLASS_MANDATE",
+            (
+                r"\bDESEMPENHO\s+DE\s+MANDATO\s+CLASSISTA\b",
+                r"\bMANDATO\s+CLASSISTA\b",
+            ),
+        ),
+        (
+            "SPOUSE_ACCOMPANIMENT",
+            (
+                r"\bAFASTAMENTO\s+DO\s+CONJUGE\b",
+                r"\bAFASTAMENTO\s+DA\s+CONJUGE\b",
+                r"\bACOMPANHAR\s+(?:O|A)?\s*CONJUGE\b",
+                r"\bACOMPANHAR\s+(?:O|A)?\s*COMPANHEIR[OA]\b",
+                r"\bMOTIVO\s+DE\s+AFASTAMENTO\s+DO\s+CONJUGE\b",
+            ),
+        ),
+    )
+
+    for reason, patterns in rules:
+        if any(re.search(pattern, normalized) for pattern in patterns):
+            return reason
+    return None
 
 
 def _movement_targets_state(normalized: str) -> bool:
@@ -100,26 +178,15 @@ def _movement_targets_state(normalized: str) -> bool:
         r"\bMUNICIPIO\s+DE\b",
     )
 
-    # Só aceitamos alvo estadual depois da ação de movimentação. Assim, um
-    # cabeçalho genérico como "Município de Gurupi, Estado do Tocantins" não
-    # serve como destino. Se a própria frase informa destino municipal, também
-    # bloqueamos a promoção para MUNICIPAL_TO_STATE.
     for action in movement_actions:
-        action_regex = re.compile(
-            rf"(?<![A-Z0-9]){re.escape(action)}(?![A-Z0-9])"
-        )
+        action_regex = re.compile(rf"(?<![A-Z0-9]){re.escape(action)}(?![A-Z0-9])")
         for match in action_regex.finditer(normalized):
             trailing = normalized[match.end() : match.end() + 360]
             destination_window = trailing[:260]
-            if any(
-                re.search(pattern, destination_window)
-                for pattern in municipal_destination_patterns
-            ):
+            if any(re.search(pattern, destination_window) for pattern in municipal_destination_patterns):
                 continue
-
             if any(_contains_exact(trailing[:320], target) for target in state_targets):
                 return True
-
     return False
 
 
@@ -149,11 +216,11 @@ class ClassificationService:
             return "SEPARATION"
         if any(term in normalized for term in ["VACANCIA", "DECLARAR VAGO", "DECLARAR VACANCIA", "CARGO VAGO", "FICA VAGO"]):
             return "VACANCY"
-        if any(term in normalized for term in ["APOSENTADORIA", "CONCESSAO DE APOSENTADORIA", "APOSENTADO", "APOSENTADA", "APOSENTAR"]):
+        if _is_retirement_act(normalized):
             return "RETIREMENT"
         if any(term in normalized for term in ["PENSAO", "PENSIONISTA", "BENEFICIO DE PENSAO"]):
             return "PENSION"
-        if any(term in normalized for term in ["LICENCA", "AFASTAMENTO", "INTERESSE PARTICULAR", "SEM REMUNERACAO"]):
+        if _relevant_leave_reason(normalized) is not None:
             return "RELEVANT_LEAVE"
 
         movement_actions = [
@@ -204,6 +271,9 @@ class ClassificationService:
             return "ADMINISTRATIVE_MENTION"
 
         return "UNKNOWN"
+
+    def classify_relevant_leave_reason(self, text: str) -> str | None:
+        return _relevant_leave_reason(_normalize_for_classification(text))
 
     def is_relevant(self, category: str) -> bool:
         return category in self.RELEVANT_CATEGORIES
