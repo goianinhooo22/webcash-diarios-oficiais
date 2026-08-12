@@ -21,14 +21,47 @@ USER_AGENT = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
 TARGETS = (
     (
         "ATOS_APOSENTADORIA_PENSAO",
+        "https://impar.araguaina.to.gov.br/ato_aposentadoria_pensao/home",
         "https://impar.araguaina.to.gov.br/modulos/ato_aposentadoria_pensao/home.ajax.php",
     ),
     (
         "BENEFICIOS_CONCEDIDOS",
+        "https://impar.araguaina.to.gov.br/beneficio_concedido/home",
         "https://impar.araguaina.to.gov.br/modulos/beneficio_concedido/home.ajax.php",
     ),
 )
-YEARS = tuple(str(year) for year in range(2026, 2019, -1))
+
+
+class SelectParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.options: dict[str, list[tuple[str, str]]] = {}
+        self._select_name: str | None = None
+        self._option_value: str | None = None
+        self._option_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attrs_dict = dict(attrs)
+        if tag.lower() == "select":
+            self._select_name = attrs_dict.get("id") or attrs_dict.get("name")
+            if self._select_name:
+                self.options.setdefault(self._select_name, [])
+        elif tag.lower() == "option" and self._select_name:
+            self._option_value = attrs_dict.get("value") or ""
+            self._option_parts = []
+
+    def handle_data(self, data: str) -> None:
+        if self._option_value is not None:
+            self._option_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "option" and self._select_name and self._option_value is not None:
+            text = " ".join("".join(self._option_parts).split())
+            self.options[self._select_name].append((self._option_value, text))
+            self._option_value = None
+            self._option_parts = []
+        elif tag.lower() == "select":
+            self._select_name = None
 
 
 class TableParser(HTMLParser):
@@ -61,14 +94,12 @@ class TableParser(HTMLParser):
             text = " ".join("".join(self._cell_parts).split())
             links = list(dict.fromkeys(self._cell_links))
             if links:
-                link_text = ", ".join(links)
-                text = f"{text} [LINK: {link_text}]" if text else f"[LINK: {link_text}]"
+                suffix = ", ".join(links)
+                text = f"{text} [LINK: {suffix}]" if text else f"[LINK: {suffix}]"
             self._row_cells.append(text)
-            self._cell_parts = []
-            self._cell_links = []
             self._in_cell = False
         elif tag == "tr" and self._in_row:
-            if any(cell for cell in self._row_cells):
+            if any(self._row_cells):
                 self.rows.append(self._row_cells[:])
             self._in_row = False
             self._in_cell = False
@@ -89,85 +120,110 @@ def _validate_impar_url(url: str) -> str:
     return url
 
 
-def _post_table(url: str, year: str) -> str:
-    pesquisa = {
-        "pesquisa": "",
-        "ano": year,
-        "mes": "",
-    }
-    response = requests.post(
+def _request(method: str, url: str, **kwargs: object) -> requests.Response:
+    response = requests.request(
+        method,
         _validate_impar_url(url),
         headers={
             "User-Agent": USER_AGENT,
             "Accept": "text/html, */*; q=0.01",
             "X-Requested-With": "XMLHttpRequest",
         },
-        data={"pesquisa": json.dumps(pesquisa, ensure_ascii=False)},
         timeout=max(settings.adapter_timeout_seconds, 30),
+        **kwargs,
     )
     response.raise_for_status()
-    return response.text
-
-
-def _is_header_row(row: list[str]) -> bool:
-    normalized = [cell.casefold().strip() for cell in row]
-    return bool(normalized) and normalized[0] in {"mês", "mes"}
-
-
-def _is_empty_message_row(row: list[str]) -> bool:
-    text = " ".join(row).casefold()
-    return "nenhum registro encontrado" in text
+    return response
 
 
 def _data_rows(rows: list[list[str]]) -> list[list[str]]:
-    return [
-        row
-        for row in rows
-        if not _is_header_row(row) and not _is_empty_message_row(row)
-    ]
+    output: list[list[str]] = []
+    for row in rows:
+        text = " ".join(row).casefold()
+        first = row[0].casefold().strip() if row else ""
+        if first in {"mês", "mes"}:
+            continue
+        if "nenhum registro encontrado" in text:
+            continue
+        output.append(row)
+    return output
+
+
+def _post_table(endpoint: str, year_value: str, month_value: str = "") -> list[list[str]]:
+    payload = {
+        "pesquisa": "",
+        "ano": year_value,
+        "mes": month_value,
+    }
+    response = _request(
+        "POST",
+        endpoint,
+        data={"pesquisa": json.dumps(payload, ensure_ascii=False)},
+    )
+    parser = TableParser()
+    parser.feed(response.text)
+    return _data_rows(parser.rows)
 
 
 def main() -> int:
     configure_system_trust_store()
-    total_data_rows = 0
+    total_rows = 0
 
-    for label, endpoint in TARGETS:
+    for label, page_url, endpoint in TARGETS:
         print(f"SOURCE_BEGIN: {label}")
+        print(f"PAGE: {page_url}")
         print(f"ENDPOINT: {endpoint}")
-        source_has_rows = False
 
-        for year in YEARS:
-            print(f"YEAR: {year}")
+        try:
+            page_html = _request("GET", page_url).text
+        except Exception as exc:
+            print(f"PAGE_ERROR: {type(exc).__name__}: {exc}")
+            print("SOURCE_END")
+            continue
+
+        select_parser = SelectParser()
+        select_parser.feed(page_html)
+
+        for select_name in ("ano", "mes"):
+            print(f"SELECT_{select_name.upper()}_BEGIN")
+            for value, text in select_parser.options.get(select_name, []):
+                print(f"OPTION: value={value!r} text={text!r}")
+            print(f"SELECT_{select_name.upper()}_END")
+
+        year_options = [
+            (value, text)
+            for value, text in select_parser.options.get("ano", [])
+            if text.strip().isdigit() and 2020 <= int(text.strip()) <= 2026
+        ]
+
+        print(f"YEAR_OPTIONS_DISCOVERED: {len(year_options)}")
+        found = False
+        for value, text in year_options:
+            print(f"TRY_YEAR: text={text!r} value={value!r}")
             try:
-                html = _post_table(endpoint, year)
+                rows = _post_table(endpoint, value)
             except Exception as exc:
                 print(f"REQUEST_ERROR: {type(exc).__name__}: {exc}")
                 continue
 
-            print(f"HTML_BYTES: {len(html.encode('utf-8'))}")
-            parser = TableParser()
-            parser.feed(html)
-            data_rows = _data_rows(parser.rows)
-            print(f"PARSED_ROWS: {len(parser.rows)}")
-            print(f"DATA_ROWS: {len(data_rows)}")
-
-            for index, row in enumerate(data_rows[:25], start=1):
+            print(f"DATA_ROWS: {len(rows)}")
+            for index, row in enumerate(rows[:20], start=1):
                 print(f"DATA_ROW_{index}: " + " | ".join(row))
 
-            if data_rows:
-                source_has_rows = True
-                total_data_rows += len(data_rows)
-                print(f"FIRST_YEAR_WITH_DATA: {year}")
+            if rows:
+                total_rows += len(rows)
+                print(f"FIRST_YEAR_WITH_DATA: text={text!r} value={value!r}")
+                found = True
                 break
 
-        print(f"SOURCE_HAS_DATA_ROWS: {source_has_rows}")
+        print(f"SOURCE_HAS_DATA_ROWS: {found}")
         print("SOURCE_END")
 
-    if total_data_rows == 0:
-        print("RESULT: NO_REAL_TABLE_ROWS_FOUND_2020_2026")
+    if total_rows == 0:
+        print("RESULT: FILTER_VALUES_DISCOVERED_BUT_NO_DATA")
         return 2
 
-    print(f"TOTAL_DATA_ROWS_DISCOVERED: {total_data_rows}")
+    print(f"TOTAL_DATA_ROWS_DISCOVERED: {total_rows}")
     print("RESULT: IMPAR_REAL_TABLE_ROWS_COLLECTED")
     return 0
 
