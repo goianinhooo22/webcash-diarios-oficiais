@@ -25,6 +25,9 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="stopSearch"' in content
     assert 'id="deleteSearch"' in content
     assert 'id="progressBar"' in content
+    assert 'id="formMessage"' not in content
+    assert "setProgressNotice" in content
+    assert 'progressPanel.classList.toggle("is-warning"' in content
     assert "Nome pesquisado" in content
     assert "Nome encontrado no Diário" in content
     assert '"NOME DO SERVIDOR"' in content

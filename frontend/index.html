@@ -510,19 +510,6 @@
         to { transform: rotate(360deg); }
       }
 
-      .form-message {
-        min-height: 1.3rem;
-        margin: 0.65rem 0 0;
-        color: var(--slate-500);
-        font-size: 0.82rem;
-        text-align: center;
-      }
-
-      .form-message.is-error {
-        color: var(--red-600);
-        font-weight: 700;
-      }
-
       .history-card {
         position: sticky;
         top: 92px;
@@ -709,6 +696,24 @@
         border-radius: 12px;
         background: #f6faff;
         padding: 0.85rem;
+      }
+
+      .progress-panel.is-warning {
+        border-color: #f0c36a;
+        background: var(--amber-100);
+      }
+
+      .progress-panel.is-error {
+        border-color: #f0aaa4;
+        background: var(--red-100);
+      }
+
+      .progress-panel.is-warning .progress-copy {
+        color: var(--amber-600);
+      }
+
+      .progress-panel.is-error .progress-copy {
+        color: var(--red-600);
       }
 
       .progress-copy {
@@ -1115,7 +1120,6 @@
               <span class="spinner" aria-hidden="true"></span>
               <span id="submitText">Pesquisar nos Diários Oficiais</span>
             </button>
-            <p id="formMessage" class="form-message" role="status" aria-live="polite"></p>
           </form>
         </section>
 
@@ -1205,7 +1209,6 @@
         plannedSourcesText: document.querySelector("#plannedSourcesText"),
         submitButton: document.querySelector("#submitButton"),
         submitText: document.querySelector("#submitText"),
-        formMessage: document.querySelector("#formMessage"),
         refreshHistory: document.querySelector("#refreshHistory"),
         historyList: document.querySelector("#historyList"),
         resultsSection: document.querySelector("#resultsSection"),
@@ -1463,9 +1466,11 @@
           : "Pesquisar nos Diários Oficiais";
       }
 
-      function setFormMessage(message, isError = false) {
-        elements.formMessage.textContent = message;
-        elements.formMessage.classList.toggle("is-error", isError);
+      function setProgressNotice(message, tone = "info") {
+        if (!message || elements.resultsSection.hidden) return;
+        elements.progressStatus.textContent = message;
+        elements.progressPanel.classList.toggle("is-warning", tone === "warning");
+        elements.progressPanel.classList.toggle("is-error", tone === "error");
       }
 
       function showToast(message) {
@@ -1494,13 +1499,12 @@
 
       async function submitSearch(event) {
         event.preventDefault();
-        setFormMessage("");
 
         let names;
         try {
           names = validateForm();
         } catch (error) {
-          setFormMessage(error.message, true);
+          showToast(error.message);
           return;
         }
 
@@ -1514,7 +1518,6 @@
         if (!unknown) payload.sources = selectedSources();
 
         setSubmitting(true);
-        setFormMessage("Iniciando a pesquisa...");
         try {
           const search = await api("/api/searches", {
             method: "POST",
@@ -1525,10 +1528,9 @@
           renderResults({ search, results: [] });
           elements.resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
           await loadHistory();
-          setFormMessage("Pesquisa iniciada. Ela continuará em segundo plano e você já pode iniciar outra pesquisa.");
           monitorSearch(search.search_id);
         } catch (error) {
-          setFormMessage(error.message, true);
+          showToast(error.message);
         } finally {
           setSubmitting(false);
         }
@@ -1563,6 +1565,8 @@
         elements.progressBar.style.width = `${progress}%`;
         elements.progressBar.classList.toggle("is-active", active);
         elements.progressTrack.setAttribute("aria-valuenow", String(progress));
+        elements.progressPanel.classList.toggle("is-warning", ["PARTIAL", "CANCELLED"].includes(status));
+        elements.progressPanel.classList.toggle("is-error", status === "FAILED");
         const resumable = search.can_resume ?? canResumeSearch(status);
         elements.resumeSearch.hidden = active || !resumable;
         elements.resumeSearch.disabled = active;
@@ -1781,7 +1785,10 @@
           if (!data) {
             state.pollFailures += 1;
             if (state.pollFailures === 1) {
-              setFormMessage("A atualização automática oscilou, mas a pesquisa continua protegida em segundo plano. Tentando novamente...", true);
+              setProgressNotice(
+                "A atualização automática oscilou, mas a pesquisa continua protegida em segundo plano. Tentando novamente...",
+                "warning"
+              );
             }
             const retryDelay = Math.min(6000, 1800 + (state.pollFailures * 700));
             state.pollTimer = window.setTimeout(tick, retryDelay);
@@ -1791,25 +1798,18 @@
           state.pollFailures = 0;
           const status = String(data.search?.status || "PENDING");
           if (isSearchActive(status)) {
-            setFormMessage(
-              status === "CANCEL_REQUESTED"
-                ? "Interrompendo a pesquisa com segurança..."
-                : "Pesquisa em andamento. O progresso é atualizado automaticamente."
-            );
             state.pollTimer = window.setTimeout(tick, 1500);
             return;
           }
 
           stopPolling();
           await loadHistory();
-          if (status === "COMPLETED") {
-            setFormMessage("Pesquisa concluída.");
-          } else if (status === "CANCELLED") {
-            setFormMessage("Pesquisa interrompida. Os resultados foram preservados e ela pode ser retomada.");
+          if (status === "CANCELLED") {
+            setProgressNotice("Pesquisa interrompida. Os resultados foram preservados e ela pode ser retomada.", "warning");
           } else if (status === "PARTIAL") {
-            setFormMessage("Pesquisa concluída com avisos em uma ou mais fontes.", true);
+            setProgressNotice("Pesquisa concluída com avisos em uma ou mais fontes.", "warning");
           } else if (status === "FAILED") {
-            setFormMessage("Não foi possível concluir esta pesquisa. Consulte os avisos das fontes.", true);
+            setProgressNotice("Não foi possível concluir esta pesquisa. Consulte os avisos das fontes.", "error");
           }
         };
 
@@ -1833,7 +1833,7 @@
             method: "POST",
           });
           renderResults({ search, results: state.resultData?.results || [] });
-          setFormMessage(search.message || "Interrupção solicitada.");
+          setProgressNotice(search.message || "Interrupção solicitada.", "warning");
           monitorSearch(searchId);
         } catch (error) {
           showToast(error.message);
@@ -1851,7 +1851,7 @@
             method: "POST",
           });
           renderResults({ search, results: state.resultData?.results || [] });
-          setFormMessage(search.message || "Pesquisa retomada com segurança.");
+          setProgressNotice(search.message || "Pesquisa retomada com segurança.");
           await loadHistory();
           monitorSearch(searchId);
         } catch (error) {
@@ -1892,7 +1892,6 @@
             const url = new URL(window.location.href);
             url.searchParams.delete("search");
             window.history.replaceState({}, "", `${url.pathname}${url.search}`);
-            setFormMessage("");
           }
           await loadHistory();
           showToast("Pesquisa excluída.");
