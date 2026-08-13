@@ -9,6 +9,8 @@ from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.tls import configure_system_trust_store
 from app.database.repositories.search_repository import SearchRepository
+from app.database.session import configure_database
+from app.services.search_coordinator import search_coordinator
 
 configure_logging()
 configure_system_trust_store()
@@ -18,8 +20,16 @@ FRONTEND_INDEX = Path(__file__).resolve().parent.parent / "frontend" / "index.ht
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    SearchRepository().recover_interrupted_searches()
-    yield
+    configure_database()
+    repository = SearchRepository()
+    try:
+        repository.recover_interrupted_searches()
+    finally:
+        repository.close()
+    try:
+        yield
+    finally:
+        search_coordinator.shutdown()
 
 
 app = FastAPI(title="Diários Oficiais Search", version="0.2.0-beta", lifespan=lifespan)

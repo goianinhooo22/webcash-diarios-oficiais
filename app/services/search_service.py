@@ -14,6 +14,7 @@ from app.adapters.registry import (
 )
 from app.core.exceptions import SourceStructureChangedError
 from app.database.repositories.search_repository import SearchRepository
+from app.database.session import database_write_lock
 from app.parsers.pdf_parser import PDFParser
 from app.services.candidate_discovery import discover_candidates
 from app.services.classification_service import ClassificationService
@@ -22,12 +23,32 @@ from app.services.name_matching_service import NameMatchingService
 from app.utils.names import normalize_name
 
 
+class _SearchCancelled(Exception):
+    pass
+
+
 class SearchService:
-    def __init__(self, repository: Any | None = None) -> None:
+    def __init__(self, repository: Any | None = None, cancel_event: Any | None = None) -> None:
         self._repository = repository or SearchRepository()
+        self._cancel_event = cancel_event
         self._name_matching = NameMatchingService()
         self._classification = ClassificationService()
         self._pdf_parser = PDFParser()
+
+    def close(self) -> None:
+        closer = getattr(self._repository, "close", None)
+        if callable(closer):
+            closer()
+
+    def _commit_pending(self) -> None:
+        committer = getattr(self._repository, "commit_pending", None)
+        if callable(committer):
+            committer()
+
+    def _rollback_pending(self) -> None:
+        rollback = getattr(self._repository, "rollback_pending", None)
+        if callable(rollback):
+            rollback()
 
     def create_search(self, payload: Any, run_processing: bool = False) -> Any:
         names = self._prepare_names(self._extract_names(payload))
@@ -45,24 +66,29 @@ class SearchService:
         if start_date > end_date:
             raise ValueError("start_date must not be after end_date")
 
-        ensured_physical_sources: set[str] = set()
-        for source_code in sources:
-            # SearchSource aponta para o escopo lógico (PREF/PREV).
-            self._repository.ensure_source(get_scope_info(source_code))
+        with database_write_lock:
+            try:
+                ensured_physical_sources: set[str] = set()
+                for source_code in sources:
+                    # SearchSource aponta para o escopo lógico (PREF/PREV).
+                    self._repository.ensure_source(get_scope_info(source_code))
 
-            # Edition aponta para a fonte física do Diário.
-            physical_source_id = get_physical_source_id(source_code)
-            if physical_source_id not in ensured_physical_sources:
-                adapter = get_adapter(source_code)
-                self._repository.ensure_source(adapter.get_source_info())
-                ensured_physical_sources.add(physical_source_id)
+                    # Edition aponta para a fonte física do Diário.
+                    physical_source_id = get_physical_source_id(source_code)
+                    if physical_source_id not in ensured_physical_sources:
+                        adapter = get_adapter(source_code)
+                        self._repository.ensure_source(adapter.get_source_info())
+                        ensured_physical_sources.add(physical_source_id)
 
-        search = self._repository.create_search(
-            names=names,
-            start_date=start_date,
-            end_date=end_date,
-            source_codes=sources,
-        )
+                search = self._repository.create_search(
+                    names=names,
+                    start_date=start_date,
+                    end_date=end_date,
+                    source_codes=sources,
+                )
+            except Exception:
+                self._rollback_pending()
+                raise
 
         if run_processing:
             self._execute_search(search, names, sources, start_date, end_date)
@@ -92,33 +118,64 @@ class SearchService:
             if self._cancel_requested(search_id):
                 self._mark_cancelled(search_id)
             else:
-                task_getter = getattr(self._repository, "get_search_tasks", None)
-                task_updater = getattr(self._repository, "update_search_task", None)
-                if callable(task_getter) and callable(task_updater):
-                    for task in task_getter(search_id):
-                        if str(task.status) == "RUNNING":
-                            task_updater(
-                                search_id,
-                                str(task.person_id),
-                                str(task.source_id),
-                                status="FAILED",
-                                error_type=self._classify_error(exc),
-                                error_message=str(exc),
-                            )
-                for item in self.get_search_sources(search_id):
-                    if str(item.status) in {"PENDING", "RUNNING"}:
-                        self._repository.update_search_source(
-                            search_id,
-                            str(item.source_id),
-                            status="FAILED",
-                            error_type=self._classify_error(exc),
-                            error_message=str(exc),
-                        )
-                self._repository.update_search(search_id, status="FAILED")
+                self.fail_search(search_id, exc)
         return self.get_search(search_id)
+
+    def fail_search(self, search_id: str, exc: Exception) -> Any:
+        search = self.get_search(search_id)
+        if search is None:
+            raise ValueError(f"Search {search_id} not found")
+        if str(search.status) in {"COMPLETED", "PARTIAL", "FAILED", "CANCELLED"}:
+            return search
+        if self._cancel_requested(search_id):
+            self._mark_cancelled(search_id)
+            return self.get_search(search_id)
+
+        error_type = self._classify_error(exc)
+        task_getter = getattr(self._repository, "get_search_tasks", None)
+        task_updater = getattr(self._repository, "update_search_task", None)
+        if callable(task_getter) and callable(task_updater):
+            for task in task_getter(search_id):
+                if str(task.status) == "RUNNING":
+                    task_updater(
+                        search_id,
+                        str(task.person_id),
+                        str(task.source_id),
+                        status="FAILED",
+                        error_type=error_type,
+                        error_message=str(exc),
+                    )
+        for item in self.get_search_sources(search_id):
+            if str(item.status) in {"PENDING", "RUNNING"}:
+                self._repository.update_search_source(
+                    search_id,
+                    str(item.source_id),
+                    status="FAILED",
+                    error_type=error_type,
+                    error_message=str(exc),
+                )
+        return self._repository.update_search(search_id, status="FAILED")
+
+    def ensure_terminal(self, search_id: str) -> Any:
+        search = self.get_search(search_id)
+        if search is None:
+            return None
+        if str(search.status) not in {"PENDING", "RUNNING", "CANCEL_REQUESTED"}:
+            return search
+        if self._cancel_requested(search_id):
+            self._mark_cancelled(search_id)
+            return self.get_search(search_id)
+        return self.fail_search(
+            search_id,
+            RuntimeError("A execução da pesquisa terminou antes de concluir todas as etapas"),
+        )
 
     def request_cancel(self, search_id: str) -> Any:
         return self._repository.request_search_cancel(search_id)
+
+    def finalize_cancel(self, search_id: str) -> Any:
+        self._mark_cancelled(search_id)
+        return self.get_search(search_id)
 
     def prepare_resume(self, search_id: str) -> Any:
         return self._repository.prepare_search_resume(search_id)
@@ -424,6 +481,9 @@ class SearchService:
                                 raw_result=raw_result,
                                 edition_cache=edition_cache,
                             )
+                        except _SearchCancelled:
+                            self._mark_cancelled(search.id)
+                            return
                         except Exception as exc:
                             task_had_failure = True
                             last_error_type = self._classify_error(exc)
@@ -538,10 +598,16 @@ class SearchService:
         )
 
     def _cancel_requested(self, search_id: str) -> bool:
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            return True
         checker = getattr(self._repository, "is_cancel_requested", None)
         return bool(checker(search_id)) if callable(checker) else False
 
     def _mark_cancelled(self, search_id: str) -> None:
+        finalizer = getattr(self._repository, "finalize_search_cancel", None)
+        if callable(finalizer):
+            finalizer(search_id)
+            return
         task_getter = getattr(self._repository, "get_search_tasks", None)
         task_updater = getattr(self._repository, "update_search_task", None)
         if callable(task_getter) and callable(task_updater):
@@ -580,13 +646,27 @@ class SearchService:
             raise SourceStructureChangedError("Resultado sem identificador de edição")
 
         physical_source_id = get_physical_source_id(source_code)
-        self._repository.ensure_source(adapter.get_source_info())
-        edition = self._repository.ensure_edition(physical_source_id, metadata)
+        with database_write_lock:
+            try:
+                self._repository.ensure_source(adapter.get_source_info())
+                edition = self._repository.ensure_edition(physical_source_id, metadata)
+                # Downloads and PDF parsing must never keep a database write open.
+                self._commit_pending()
+            except Exception:
+                self._rollback_pending()
+                raise
+
+        if self._cancel_requested(search_id):
+            raise _SearchCancelled
 
         cache_key = edition.id
         if cache_key not in edition_cache:
             pdf_bytes = adapter.download_edition(str(external_edition_id))
+            if self._cancel_requested(search_id):
+                raise _SearchCancelled
             pages = self._pdf_parser.extract_pages(pdf_bytes)
+            if self._cancel_requested(search_id):
+                raise _SearchCancelled
             if not any(str(page.get("text") or "").strip() for page in pages):
                 raise ValueError("OCR_REQUIRED")
             edition_cache[cache_key] = (pages, hashlib.sha256(pdf_bytes).hexdigest())
@@ -596,6 +676,8 @@ class SearchService:
         normalized_person = normalize_name(person_name)
 
         for page in pages:
+            if self._cancel_requested(search_id):
+                raise _SearchCancelled
             page_text = str(page.get("text") or "")
             excerpt = self._find_excerpt(page_text, normalized_person)
             if not excerpt:
@@ -609,13 +691,6 @@ class SearchService:
 
             page_number = str(page.get("page") or "")
             source_url = str(metadata.get("file_url") or metadata.get("original_url") or "")
-            publication = self._repository.ensure_publication(
-                edition_id=edition.id,
-                page=page_number,
-                excerpt=excerpt,
-                original_url=source_url,
-                category=category,
-            )
             found_name = extract_found_name(excerpt, person_name)
             normalized_found_name = normalize_name(found_name)
             match_type, similarity = self._name_matching.match(person_name, found_name)
@@ -625,33 +700,48 @@ class SearchService:
                 match_type = "NORMALIZED"
                 similarity = 1.0
 
-            result = self._repository.save_result(
-                search_id=search_id,
-                person_name=person_name,
-                source_code=source_code,
-                original_name=person_name,
-                found_name=found_name,
-                normalized_found_name=normalized_found_name,
-                match_type=match_type,
-                similarity=similarity,
-                category=category,
-                act_effect=act_effect,
-                publication_date=metadata.get("publication_date"),
-                page=page_number,
-                excerpt=excerpt,
-                original_url=source_url,
-                edition_id=edition.id,
-                publication_id=publication.id,
-            )
-            self._repository.save_evidence(
-                result_id=result.id,
-                edition=str(metadata.get("edition_number") or ""),
-                source=source_code,
-                page=page_number,
-                excerpt=excerpt,
-                original_url=source_url,
-                file_hash=file_hash,
-            )
+            with database_write_lock:
+                try:
+                    if self._cancel_requested(search_id):
+                        raise _SearchCancelled
+                    publication = self._repository.ensure_publication(
+                        edition_id=edition.id,
+                        page=page_number,
+                        excerpt=excerpt,
+                        original_url=source_url,
+                        category=category,
+                    )
+                    result = self._repository.save_result(
+                        search_id=search_id,
+                        person_name=person_name,
+                        source_code=source_code,
+                        original_name=person_name,
+                        found_name=found_name,
+                        normalized_found_name=normalized_found_name,
+                        match_type=match_type,
+                        similarity=similarity,
+                        category=category,
+                        act_effect=act_effect,
+                        publication_date=metadata.get("publication_date"),
+                        page=page_number,
+                        excerpt=excerpt,
+                        original_url=source_url,
+                        edition_id=edition.id,
+                        publication_id=publication.id,
+                    )
+                    self._repository.save_evidence(
+                        result_id=result.id,
+                        edition=str(metadata.get("edition_number") or ""),
+                        source=source_code,
+                        page=page_number,
+                        excerpt=excerpt,
+                        original_url=source_url,
+                        file_hash=file_hash,
+                    )
+                    self._commit_pending()
+                except Exception:
+                    self._rollback_pending()
+                    raise
             saved_count += 1
 
         return saved_count

@@ -69,8 +69,10 @@ def test_search_can_be_cancelled_and_deleted_with_related_rows() -> None:
     assert cancelled.status == "CANCEL_REQUESTED"
     assert repository.is_cancel_requested(search_id) is True
 
-    repository.update_search_source(search_id, "GURUPI_PREF", status="CANCELLED")
-    repository.update_search(search_id, status="CANCELLED")
+    cancelled = repository.finalize_search_cancel(search_id)
+    assert cancelled.status == "CANCELLED"
+    assert repository.get_search_sources(search_id)[0].status == "CANCELLED"
+    assert repository.get_search_tasks(search_id)[0].status == "CANCELLED"
     assert repository.delete_search(search_id) is True
     assert repository.get_search(search_id) is None
     assert repository.get_search_sources(search_id) == []

@@ -17,6 +17,7 @@ pesquisas permanecem armazenados localmente.
 - permite interromper e excluir pesquisas;
 - permite retomar pesquisas interrompidas sem repetir etapas já concluídas;
 - aceita repetir a mesma pesquisa sem conflito;
+- permite executar até três pesquisas ao mesmo tempo, mantendo cada uma isolada;
 - mostra o nome pesquisado e, quando necessário, o nome identificado no Diário;
 - exibe órgão, tipo de ato, data, página, trecho e link da publicação oficial;
 - permite revisar resultados e exportar relatório em CSV;
@@ -43,6 +44,10 @@ Os demais convênios serão adicionados gradualmente em versões futuras.
 - botão para excluir pesquisas e seus resultados;
 - correção da falha ao realizar duas pesquisas iguais;
 - processamento em segundo plano, sem travar a tela;
+- arquitetura protegida para pesquisas simultâneas, sem uma falha bloquear as demais;
+- interrupção isolada por pesquisa e encerramento garantido do trabalho em fila;
+- banco local preparado para consultas e gravações concorrentes durante os downloads;
+- avisos de atualização sem repetição contínua no canto da tela;
 - correção da identificação do nome do servidor nos cartões de resultado;
 - proteção contra cabeçalhos como `NOME` ao colar ou importar listas;
 - tratamento de pesquisas que estavam em andamento quando o aplicativo foi fechado;

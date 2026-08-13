@@ -3,6 +3,12 @@
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
 
+## Pesquisas simultâneas
+
+Você pode iniciar uma nova pesquisa enquanto outra continua. A versão 0.2 executa
+até três pesquisas ao mesmo tempo e mantém as demais em uma fila segura. Cada
+pesquisa pode ser acompanhada ou interrompida separadamente pelo histórico.
+
 ## Como iniciar no Windows
 
 1. Extraia todo o conteúdo do arquivo ZIP para uma pasta.

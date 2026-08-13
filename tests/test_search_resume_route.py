@@ -1,8 +1,6 @@
 from datetime import datetime
 from types import SimpleNamespace
 
-from fastapi import BackgroundTasks
-
 from app.api.routes import searches
 
 
@@ -34,12 +32,28 @@ def test_resume_route_queues_background_processing_and_preserves_search_id(monke
             assert search_id == search.id
             return []
 
-    monkeypatch.setattr(searches, "SearchService", FakeService)
-    background_tasks = BackgroundTasks()
+        def close(self):
+            return None
 
-    response = searches.resume_search(search.id, background_tasks)
+    class FakeCoordinator:
+        def __init__(self):
+            self.submitted = []
+
+        def is_running(self, search_id: str) -> bool:
+            assert search_id == search.id
+            return False
+
+        def submit(self, search_id: str) -> bool:
+            self.submitted.append(search_id)
+            return True
+
+    monkeypatch.setattr(searches, "SearchService", FakeService)
+    coordinator = FakeCoordinator()
+    monkeypatch.setattr(searches, "search_coordinator", coordinator)
+
+    response = searches.resume_search(search.id)
 
     assert response["search_id"] == search.id
     assert response["status"] == "PENDING"
     assert "preservados" in str(response["message"])
-    assert len(background_tasks.tasks) == 1
+    assert coordinator.submitted == [search.id]

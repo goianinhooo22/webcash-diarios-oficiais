@@ -45,7 +45,18 @@ _EFFECT_PRIORITY = {
 
 class SearchRepository:
     def __init__(self, session: Any | None = None) -> None:
+        self._owns_session = session is None
         self._session: Session = session or SessionLocal()
+
+    def close(self) -> None:
+        if self._owns_session:
+            self._session.close()
+
+    def commit_pending(self) -> None:
+        self._session.commit()
+
+    def rollback_pending(self) -> None:
+        self._session.rollback()
 
     def ensure_source(self, source_info: dict[str, object]) -> Source:
         source_id = str(source_info.get("id") or source_info.get("code") or "").strip()
@@ -401,6 +412,39 @@ class SearchRepository:
             self._session.commit()
         return search
 
+    def finalize_search_cancel(self, search_id: str) -> Search:
+        search = self.get_search(search_id)
+        if search is None:
+            raise ValueError(f"Search {search_id} not found")
+        if str(search.status) not in {"PENDING", "RUNNING", "CANCEL_REQUESTED"}:
+            return search
+
+        active_statuses = {"PENDING", "RUNNING", "CANCEL_REQUESTED"}
+        self._session.query(SearchTask).filter(
+            SearchTask.search_id == search_id,
+            SearchTask.status.in_(active_statuses),
+        ).update(
+            {
+                SearchTask.status: "CANCELLED",
+                SearchTask.processed_at: datetime.now(),
+            },
+            synchronize_session=False,
+        )
+        self._session.query(SearchSource).filter(
+            SearchSource.search_id == search_id,
+            SearchSource.status.in_(active_statuses),
+        ).update(
+            {
+                SearchSource.status: "CANCELLED",
+                SearchSource.processed_at: datetime.now(),
+            },
+            synchronize_session=False,
+        )
+        search.status = "CANCELLED"
+        search.updated_at = datetime.now()
+        self._session.commit()
+        return search
+
     def prepare_search_resume(self, search_id: str) -> Search:
         allowed_statuses = {"CANCELLED", "PARTIAL", "FAILED"}
         claimed = (
@@ -489,7 +533,7 @@ class SearchRepository:
         )
         self._session.query(SearchTask).filter(
             SearchTask.search_id.in_(search_ids),
-            SearchTask.status == "RUNNING",
+            SearchTask.status.in_(active_statuses),
         ).update(
             {
                 SearchTask.status: "CANCELLED",

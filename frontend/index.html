@@ -1168,6 +1168,7 @@
         currentSearchId: null,
         resultData: null,
         pollTimer: null,
+        pollFailures: 0,
       };
 
       const elements = {
@@ -1504,7 +1505,7 @@
           renderResults({ search, results: [] });
           elements.resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
           await loadHistory();
-          setFormMessage("Pesquisa iniciada. O progresso será atualizado automaticamente.");
+          setFormMessage("Pesquisa iniciada. Ela continuará em segundo plano e você já pode iniciar outra pesquisa.");
           monitorSearch(search.search_id);
         } catch (error) {
           setFormMessage(error.message, true);
@@ -1669,7 +1670,7 @@
             }</div>`;
       }
 
-      async function loadResults(searchId, shouldScroll = false) {
+      async function loadResults(searchId, shouldScroll = false, notifyError = true) {
         try {
           const data = await api(`/api/searches/${encodeURIComponent(searchId)}/results`);
           if (state.currentSearchId !== searchId) return null;
@@ -1679,7 +1680,7 @@
           }
           return data;
         } catch (error) {
-          showToast(error.message);
+          if (notifyError) showToast(error.message);
           return null;
         }
       }
@@ -1746,6 +1747,7 @@
       function stopPolling() {
         window.clearTimeout(state.pollTimer);
         state.pollTimer = null;
+        state.pollFailures = 0;
       }
 
       function monitorSearch(searchId) {
@@ -1753,14 +1755,19 @@
 
         const tick = async () => {
           if (state.currentSearchId !== searchId) return;
-          const data = await loadResults(searchId);
+          const data = await loadResults(searchId, false, false);
           if (state.currentSearchId !== searchId) return;
           if (!data) {
-            state.pollTimer = window.setTimeout(tick, 1800);
+            state.pollFailures += 1;
+            if (state.pollFailures === 1) {
+              setFormMessage("A atualização automática oscilou, mas a pesquisa continua protegida em segundo plano. Tentando novamente...", true);
+            }
+            const retryDelay = Math.min(6000, 1800 + (state.pollFailures * 700));
+            state.pollTimer = window.setTimeout(tick, retryDelay);
             return;
           }
 
-          await loadHistory();
+          state.pollFailures = 0;
           const status = String(data.search?.status || "PENDING");
           if (isSearchActive(status)) {
             setFormMessage(
@@ -1773,6 +1780,7 @@
           }
 
           stopPolling();
+          await loadHistory();
           if (status === "COMPLETED") {
             setFormMessage("Pesquisa concluída.");
           } else if (status === "CANCELLED") {
