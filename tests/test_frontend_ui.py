@@ -44,6 +44,31 @@ def test_windows_starter_prepares_dependencies_database_and_local_server() -> No
     assert "start_webcash.ps1" in batch_content
     assert '"-m", "venv"' in powershell_content
     assert "pip install" in powershell_content
+    assert "Copy-Item" in powershell_content
+    assert ".env.example" in powershell_content
     assert "scripts\\init_db.py" in powershell_content
     assert "uvicorn app.main:app" in powershell_content
     assert "127.0.0.1" in powershell_content
+
+
+def test_beta_environment_enables_every_implemented_scope() -> None:
+    project_root = FRONTEND_INDEX.parent.parent
+    environment_example = (project_root / ".env.example").read_text(encoding="utf-8")
+
+    expected_codes = {
+        "PALMAS_PREF",
+        "PALMAS_PREV",
+        "TOCANTINS_SECAD",
+        "TOCANTINS_IGEPREV",
+        "ARAGUAINA_PREF",
+        "ARAGUAINA_PREV",
+        "GURUPI_PREF",
+        "GURUPI_PREV",
+    }
+
+    source_line = next(
+        line for line in environment_example.splitlines() if line.startswith("DIARY_SOURCE_CODES=")
+    )
+    configured_codes = set(source_line.split("=", 1)[1].split(","))
+
+    assert configured_codes == expected_codes

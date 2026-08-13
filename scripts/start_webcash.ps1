@@ -5,6 +5,8 @@ $venvDirectory = Join-Path $projectRoot ".venv"
 $venvPython = Join-Path $venvDirectory "Scripts\python.exe"
 $requirementsFile = Join-Path $projectRoot "requirements.txt"
 $requirementsMarker = Join-Path $venvDirectory ".webcash-requirements.sha256"
+$environmentFile = Join-Path $projectRoot ".env"
+$environmentExample = Join-Path $projectRoot ".env.example"
 $appUrl = "http://127.0.0.1:8000/"
 $healthUrl = "http://127.0.0.1:8000/api/health"
 
@@ -128,6 +130,9 @@ if (-not $dependenciesAvailable) {
 }
 
 Write-Step "Preparando o banco de dados local"
+if (-not (Test-Path -LiteralPath $environmentFile)) {
+    Copy-Item -LiteralPath $environmentExample -Destination $environmentFile
+}
 & $venvPython (Join-Path $projectRoot "scripts\init_db.py")
 if ($LASTEXITCODE -ne 0) {
     throw "Não foi possível preparar o banco de dados local."

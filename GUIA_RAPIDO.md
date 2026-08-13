@@ -1,0 +1,31 @@
+# WebCash 0.1 Beta Test
+
+Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
+relevantes com data, página, trecho e link da publicação original.
+
+## Como iniciar no Windows
+
+1. Extraia todo o conteúdo do arquivo ZIP para uma pasta.
+2. Certifique-se de que o computador possui Python 3 instalado.
+3. Dê dois cliques em `iniciar_webcash.bat`.
+4. Na primeira execução, aguarde o download automático das dependências.
+5. O aplicativo abrirá no navegador em `http://127.0.0.1:8000/`.
+
+Não é necessário login ou senha. O aplicativo e o banco de dados permanecem na
+máquina do usuário.
+
+Para encerrar, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
+
+## Convênios incluídos nesta Beta
+
+- Palmas — Prefeitura e PREVIPALMAS
+- Estado do Tocantins — SECAD e IGEPREV
+- Araguaína — Prefeitura e Previdência
+- Gurupi — Prefeitura e GURUPIPREV
+
+## Observações da Beta
+
+- É necessário acesso à internet para consultar as fontes oficiais.
+- A primeira execução também usa a internet para instalar as dependências.
+- Um resultado vazio não deve ser considerado conclusivo quando uma fonte indicar falha.
+- Os resultados devem ser revisados antes da utilização do relatório.
