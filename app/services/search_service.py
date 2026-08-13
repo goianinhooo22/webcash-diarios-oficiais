@@ -29,9 +29,9 @@ class SearchService:
         self._pdf_parser = PDFParser()
 
     def create_search(self, payload: Any, run_processing: bool = False) -> Any:
-        names = [name.strip() for name in self._extract_names(payload) if str(name).strip()]
+        names = self._prepare_names(self._extract_names(payload))
         if not names:
-            raise ValueError("At least one name is required")
+            raise ValueError("Informe pelo menos um nome de pessoa; cabeçalhos como NOME são ignorados")
 
         sources = self._extract_sources(payload)
         allowed_sources = get_enabled_adapter_codes()
@@ -67,6 +67,47 @@ class SearchService:
             self._execute_search(search, names, sources, start_date, end_date)
 
         return self._repository.get_search(search.id)
+
+    def run_search(self, search_id: str) -> Any:
+        search = self.get_search(search_id)
+        if search is None:
+            raise ValueError(f"Search {search_id} not found")
+
+        names = [str(item.name) for item in self.list_search_people(search_id)]
+        sources = [
+            str(item.source_id)
+            for item in self.get_search_sources(search_id)
+            if bool(item.selected)
+        ]
+        try:
+            self._execute_search(
+                search,
+                names,
+                sources,
+                self._parse_date(search.start_date),
+                self._parse_date(search.end_date),
+            )
+        except Exception as exc:
+            if self._cancel_requested(search_id):
+                self._mark_cancelled(search_id)
+            else:
+                for item in self.get_search_sources(search_id):
+                    if str(item.status) in {"PENDING", "RUNNING"}:
+                        self._repository.update_search_source(
+                            search_id,
+                            str(item.source_id),
+                            status="FAILED",
+                            error_type=self._classify_error(exc),
+                            error_message=str(exc),
+                        )
+                self._repository.update_search(search_id, status="FAILED")
+        return self.get_search(search_id)
+
+    def request_cancel(self, search_id: str) -> Any:
+        return self._repository.request_search_cancel(search_id)
+
+    def delete_search(self, search_id: str) -> bool:
+        return bool(self._repository.delete_search(search_id))
 
     def list_searches(self) -> list[Any]:
         return self._repository.list_searches()
@@ -204,6 +245,31 @@ class SearchService:
             return str(person.get("name") or "")
         return str(getattr(person, "name", None) or "")
 
+    @staticmethod
+    def _prepare_names(raw_names: list[str]) -> list[str]:
+        ignored_headers = {
+            "NOME",
+            "NOMES",
+            "NOME COMPLETO",
+            "NOME DO SERVIDOR",
+            "NOME DA SERVIDORA",
+            "SERVIDOR",
+            "SERVIDORA",
+            "SERVIDORES",
+            "FUNCIONARIO",
+            "FUNCIONARIA",
+        }
+        prepared: list[str] = []
+        seen: set[str] = set()
+        for raw_name in raw_names:
+            name = " ".join(str(raw_name).strip().split())
+            normalized = normalize_name(name)
+            if not name or normalized in ignored_headers or normalized in seen:
+                continue
+            seen.add(normalized)
+            prepared.append(name)
+        return prepared
+
     def _execute_search(self, search: Any, names: list[str], sources: list[str], start_date: datetime, end_date: datetime) -> None:
         total_tasks = max(1, len(names) * len(sources))
         processed_tasks = 0
@@ -216,9 +282,17 @@ class SearchService:
         discovery_cache: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
         edition_cache: dict[str, tuple[list[dict[str, object]], str]] = {}
 
+        if self._cancel_requested(search.id):
+            self._mark_cancelled(search.id)
+            return
+
         self._repository.update_search(search.id, status="RUNNING", progress_percentage=0)
 
         for source_code in sources:
+            if self._cancel_requested(search.id):
+                self._mark_cancelled(search.id)
+                return
+
             adapter = get_adapter(source_code)
             physical_source_id = get_physical_source_id(source_code)
             self._repository.update_search_source(search.id, source_code, status="RUNNING")
@@ -229,6 +303,10 @@ class SearchService:
             last_error_message: str | None = None
 
             for name in names:
+                if self._cancel_requested(search.id):
+                    self._mark_cancelled(search.id)
+                    return
+
                 task_had_failure = False
                 task_had_success = False
                 discovery_key = (
@@ -243,7 +321,12 @@ class SearchService:
                     raw_results = discovery_cache[discovery_key]
                     task_had_success = True
 
-                    for raw_result in raw_results:
+                    candidate_count = max(1, len(raw_results))
+                    for candidate_index, raw_result in enumerate(raw_results, start=1):
+                        if self._cancel_requested(search.id):
+                            self._mark_cancelled(search.id)
+                            return
+
                         external_id = str(raw_result.get("edition_id") or "")
                         if external_id:
                             edition_keys.add(f"{physical_source_id}:{external_id}")
@@ -260,6 +343,17 @@ class SearchService:
                             task_had_failure = True
                             last_error_type = self._classify_error(exc)
                             last_error_message = str(exc)
+
+                        partial_progress = int(
+                            ((processed_tasks + (candidate_index / candidate_count)) / total_tasks) * 100
+                        )
+                        self._repository.update_search(
+                            search.id,
+                            status="RUNNING",
+                            total_editions=len(edition_keys),
+                            total_results=total_results,
+                            progress_percentage=min(99, partial_progress),
+                        )
                 except Exception as exc:
                     task_had_failure = True
                     last_error_type = self._classify_error(exc)
@@ -276,7 +370,7 @@ class SearchService:
                     status="RUNNING",
                     total_editions=len(edition_keys),
                     total_results=total_results,
-                    progress_percentage=int((processed_tasks / total_tasks) * 100),
+                    progress_percentage=min(99, int((processed_tasks / total_tasks) * 100)),
                 )
 
             if source_failures == 0:
@@ -297,6 +391,10 @@ class SearchService:
             )
             source_statuses.append(source_status)
 
+        if self._cancel_requested(search.id):
+            self._mark_cancelled(search.id)
+            return
+
         if source_statuses and all(status == "COMPLETED" for status in source_statuses):
             final_status = "COMPLETED"
         elif source_statuses and all(status == "FAILED" for status in source_statuses):
@@ -311,6 +409,22 @@ class SearchService:
             total_results=total_results,
             progress_percentage=100,
         )
+
+    def _cancel_requested(self, search_id: str) -> bool:
+        checker = getattr(self._repository, "is_cancel_requested", None)
+        return bool(checker(search_id)) if callable(checker) else False
+
+    def _mark_cancelled(self, search_id: str) -> None:
+        for item in self.get_search_sources(search_id):
+            if str(item.status) in {"PENDING", "RUNNING"}:
+                self._repository.update_search_source(
+                    search_id,
+                    str(item.source_id),
+                    status="CANCELLED",
+                    error_type=None,
+                    error_message=None,
+                )
+        self._repository.update_search(search_id, status="CANCELLED")
 
     def _process_candidate(
         self,

@@ -21,8 +21,17 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="endDate"' in content
     assert 'id="sourceList"' in content
     assert 'id="resultsSection"' in content
+    assert 'id="stopSearch"' in content
+    assert 'id="deleteSearch"' in content
+    assert 'id="progressBar"' in content
+    assert "Nome pesquisado" in content
+    assert "Nome encontrado no Diário" in content
+    assert '"NOME DO SERVIDOR"' in content
     assert "/api/sources/coverage" in content
     assert "/api/searches" in content
+    assert "/cancel" in content
+    assert 'method: "DELETE"' in content
+    assert "monitorSearch" in content
     assert "0.1 Beta Test" in content
 
 

@@ -41,6 +41,47 @@ def test_search_service_persists_search_and_persons_in_db() -> None:
     assert stored_search.id == search.id
 
 
+def test_identical_searches_create_independent_records() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    service = SearchService(repository=repository)
+    payload = SimpleNamespace(
+        names=["João Silva"],
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 31),
+        sources=["GURUPI_PREF"],
+        unknown_convenio=False,
+    )
+
+    first = service.create_search(payload)
+    second = service.create_search(payload)
+
+    assert first.id != second.id
+    assert len(repository.list_searches()) == 2
+
+
+def test_spreadsheet_name_header_is_ignored() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    service = SearchService(repository=repository)
+    payload = SimpleNamespace(
+        names=["NOME", "Nome do servidor", "GILLIANNE RODRIGUES SILVA"],
+        start_date=date(2026, 3, 31),
+        end_date=date(2026, 3, 31),
+        sources=["TOCANTINS_SECAD"],
+        unknown_convenio=False,
+    )
+
+    search = service.create_search(payload)
+    people = repository.list_search_people(search.id)
+
+    assert [person.name for person in people] == ["GILLIANNE RODRIGUES SILVA"]
+
+
 def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_once(monkeypatch) -> None:
     counters = {"discover": 0, "download": 0, "parse": 0}
 
@@ -73,8 +114,10 @@ def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_on
             self.final_search_update = None
             self.saved_results = []
             self.source_updates = []
+            self.progress_updates = []
 
         def update_search(self, search_id, **values):
+            self.progress_updates.append(values.get("progress_percentage"))
             if values.get("progress_percentage") == 100:
                 self.final_search_update = values
 
@@ -143,3 +186,4 @@ def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_on
     assert repository.final_search_update["status"] == "COMPLETED"
     assert repository.final_search_update["total_editions"] == 1
     assert repository.final_search_update["total_results"] == 1
+    assert any(value is not None and 0 < value < 100 for value in repository.progress_updates)

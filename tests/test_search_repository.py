@@ -50,3 +50,50 @@ def test_results_are_linked_to_the_correct_person() -> None:
     assert joao is not None
     assert stored.person_id == maria.id
     assert stored.person_id != joao.id
+
+
+def test_search_can_be_cancelled_and_deleted_with_related_rows() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    search = repository.create_search(
+        names=["Maria Costa"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        source_codes=["GURUPI_PREF"],
+    )
+    search_id = search.id
+
+    cancelled = repository.request_search_cancel(search_id)
+    assert cancelled.status == "CANCEL_REQUESTED"
+    assert repository.is_cancel_requested(search_id) is True
+
+    repository.update_search_source(search_id, "GURUPI_PREF", status="CANCELLED")
+    repository.update_search(search_id, status="CANCELLED")
+    assert repository.delete_search(search_id) is True
+    assert repository.get_search(search_id) is None
+    assert repository.get_search_sources(search_id) == []
+    assert repository.list_search_people(search_id) == []
+
+
+def test_search_left_running_by_restart_is_recovered_as_cancelled() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    search = repository.create_search(
+        names=["Maria Costa"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        source_codes=["GURUPI_PREF"],
+    )
+    search_id = search.id
+    repository.update_search(search_id, status="RUNNING", progress_percentage=42)
+    repository.update_search_source(search_id, "GURUPI_PREF", status="RUNNING")
+
+    assert repository.recover_interrupted_searches() == 1
+    assert repository.get_search(search_id).status == "CANCELLED"
+    source = repository.get_search_sources(search_id)[0]
+    assert source.status == "CANCELLED"
+    assert source.error_type == "APPLICATION_RESTARTED"

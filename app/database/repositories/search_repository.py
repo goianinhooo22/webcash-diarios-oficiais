@@ -22,11 +22,21 @@ _EFFECT_PRIORITY = {
     "UNKNOWN": 0,
     "INFORMATIONAL": 1,
     "MODIFIED": 2,
+    "RECTIFIED": 3,
+    "ADJUSTED": 3,
+    "REVISED": 4,
+    "TRANSFORMED": 4,
     "EXTENDED": 3,
     "ENDED": 4,
     "DENIED": 5,
     "CANCELLED": 6,
+    "ANNULLED": 6,
+    "RENOUNCED": 6,
     "REVOKED": 7,
+    "BLOCKED": 7,
+    "SUSPENDED": 7,
+    "RESTORED": 8,
+    "REVERSED": 8,
     "GRANTED": 8,
     "REQUESTED": 9,
 }
@@ -164,6 +174,17 @@ class SearchRepository:
 
     def get_search(self, search_id: str) -> Search | None:
         return self._session.get(Search, search_id)
+
+    def get_search_status(self, search_id: str) -> str | None:
+        value = (
+            self._session.query(Search.status)
+            .filter(Search.id == search_id)
+            .scalar()
+        )
+        return str(value) if value is not None else None
+
+    def is_cancel_requested(self, search_id: str) -> bool:
+        return self.get_search_status(search_id) in {"CANCEL_REQUESTED", "CANCELLED"}
 
     def get_search_sources(self, search_id: str) -> list[SearchSource]:
         return (
@@ -328,6 +349,73 @@ class SearchRepository:
         search.updated_at = datetime.now()
         self._session.commit()
         return search
+
+    def request_search_cancel(self, search_id: str) -> Search:
+        search = self.get_search(search_id)
+        if search is None:
+            raise ValueError(f"Search {search_id} not found")
+        if str(search.status) not in {"COMPLETED", "PARTIAL", "FAILED", "CANCELLED"}:
+            search.status = "CANCEL_REQUESTED"
+            search.updated_at = datetime.now()
+            self._session.commit()
+        return search
+
+    def recover_interrupted_searches(self) -> int:
+        active_statuses = {"PENDING", "RUNNING", "CANCEL_REQUESTED"}
+        searches = self._session.query(Search).filter(Search.status.in_(active_statuses)).all()
+        if not searches:
+            return 0
+
+        search_ids = [str(search.id) for search in searches]
+        self._session.query(SearchSource).filter(
+            SearchSource.search_id.in_(search_ids),
+            SearchSource.status.in_(active_statuses),
+        ).update(
+            {
+                SearchSource.status: "CANCELLED",
+                SearchSource.error_type: "APPLICATION_RESTARTED",
+                SearchSource.error_message: "Pesquisa interrompida porque o aplicativo foi reiniciado.",
+                SearchSource.processed_at: datetime.now(),
+            },
+            synchronize_session=False,
+        )
+        for search in searches:
+            search.status = "CANCELLED"
+            search.updated_at = datetime.now()
+        self._session.commit()
+        return len(searches)
+
+    def delete_search(self, search_id: str) -> bool:
+        search = self.get_search(search_id)
+        if search is None:
+            return False
+        if str(search.status) in {"PENDING", "RUNNING", "CANCEL_REQUESTED"}:
+            raise ValueError("Stop the search before deleting it")
+
+        result_ids = [
+            item[0]
+            for item in self._session.query(SearchResult.id)
+            .filter(SearchResult.search_id == search_id)
+            .all()
+        ]
+        if result_ids:
+            self._session.query(Evidence).filter(Evidence.result_id.in_(result_ids)).delete(
+                synchronize_session=False
+            )
+        self._session.query(SearchResult).filter(SearchResult.search_id == search_id).delete(
+            synchronize_session=False
+        )
+        self._session.query(SearchPerson).filter(SearchPerson.search_id == search_id).delete(
+            synchronize_session=False
+        )
+        self._session.query(SearchSource).filter(SearchSource.search_id == search_id).delete(
+            synchronize_session=False
+        )
+        self._session.query(Search).filter(Search.id == search_id).delete(
+            synchronize_session=False
+        )
+        self._session.commit()
+        return True
 
     def update_search_source(
         self,

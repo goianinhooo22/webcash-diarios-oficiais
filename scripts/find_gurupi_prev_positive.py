@@ -10,8 +10,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.adapters.gurupi.diario import GurupiDiarioAdapter
+from app.adapters.registry import category_allowed_for_scope
 from app.parsers.pdf_parser import PDFParser
 from app.services.classification_service import ClassificationService
+from app.utils.text_normalization import normalize_text
 
 
 DEFAULT_START = "2025-01-01"
@@ -19,17 +21,36 @@ DEFAULT_END = "2026-08-12"
 PREV_TERMS = (
     "GURUPIPREV",
     "GURUPI PREV",
-    "INSTITUTO DE PREVIDÊNCIA",
     "INSTITUTO DE PREVIDENCIA",
     "APOSENTADORIA",
     "APOSENTAR",
     "APOSENTADO",
     "APOSENTADA",
-    "PENSÃO",
     "PENSAO",
     "PENSIONISTA",
-    "PENSÃO POR MORTE",
     "PENSAO POR MORTE",
+    "BENEFICIO PREVIDENCIARIO",
+    "PROVA DE VIDA",
+    "RECADASTRAMENTO",
+    "CENSO CADASTRAL",
+    "SUSPENSAO",
+    "BLOQUEIO",
+    "CESSACAO",
+    "EXTINCAO",
+    "CANCELAMENTO",
+    "ANULACAO",
+    "REVERSAO",
+    "RENUNCIA",
+    "RESTABELECIMENTO",
+    "REESTABELECIMENTO",
+    "REATIVACAO",
+    "REVISAO",
+    "RETIFICACAO",
+    "REAJUSTE",
+    "TRANSFORMACAO",
+    "PERDA DA QUALIDADE DE DEPENDENTE",
+    "OBITO DE PENSIONISTA",
+    "FALECIMENTO DE PENSIONISTA",
 )
 
 
@@ -59,22 +80,21 @@ def _redact(text: str) -> str:
 
 def _candidate_snippets(page_text: str) -> list[str]:
     lines = [" ".join(line.split()) for line in page_text.splitlines() if line.strip()]
-    snippets: list[str] = []
-    seen: set[str] = set()
+    ranges: list[tuple[int, int]] = []
 
     for index, line in enumerate(lines):
-        upper = line.upper()
-        if not any(term in upper for term in PREV_TERMS):
+        normalized = normalize_text(line)
+        if not any(term in normalized for term in PREV_TERMS):
             continue
         start = max(0, index - 6)
         end = min(len(lines), index + 14)
-        snippet = "\n".join(lines[start:end])[:3500]
-        key = " ".join(snippet.upper().split())[:1000]
-        if key in seen:
-            continue
-        seen.add(key)
-        snippets.append(_redact(snippet))
-    return snippets
+        if ranges and start <= ranges[-1][1]:
+            previous_start, previous_end = ranges[-1]
+            ranges[-1] = (previous_start, max(previous_end, end))
+        else:
+            ranges.append((start, end))
+
+    return [_redact("\n".join(lines[start:end])[:3500]) for start, end in ranges]
 
 
 def main() -> int:
@@ -132,13 +152,12 @@ def main() -> int:
 
             for snippet in _candidate_snippets(page_text):
                 category, act_effect = classifier.classify_with_effect(snippet)
-                is_prev_event = category in {"RETIREMENT", "PENSION"}
+                is_prev_event = category_allowed_for_scope("GURUPI_PREV", category)
                 contains_institute = any(
-                    term in snippet.upper()
+                    term in normalize_text(snippet)
                     for term in (
                         "GURUPIPREV",
                         "GURUPI PREV",
-                        "INSTITUTO DE PREVIDÊNCIA",
                         "INSTITUTO DE PREVIDENCIA",
                     )
                 )
@@ -183,7 +202,7 @@ def main() -> int:
         print("RESULT: GURUPI_PREV_REAL_CANDIDATES_FOUND")
         return 0
 
-    print("RESULT: NO_GURUPI_PREV_RETIREMENT_OR_PENSION_CONFIRMED_IN_PERIOD")
+    print("RESULT: NO_GURUPI_PREV_RELEVANT_EVENT_CONFIRMED_IN_PERIOD")
     return 3
 
 

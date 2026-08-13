@@ -60,6 +60,34 @@ def test_retirement_revoked_effect() -> None:
     )
 
 
+def test_retirement_reversal_distinguishes_granted_from_denied() -> None:
+    service = ClassificationService()
+
+    assert service.classify_with_effect(
+        "Resolve conceder a reversão de aposentadoria da servidora MARIA DA SILVA."
+    ) == ("RETIREMENT", "REVERSED")
+    assert service.classify_with_effect(
+        "Indefere o pedido de reversão da aposentadoria do servidor JOÃO DA SILVA."
+    ) == ("RETIREMENT", "DENIED")
+
+
+def test_retirement_renunciation_and_transformation_are_relevant() -> None:
+    service = ClassificationService()
+
+    assert service.classify_with_effect(
+        "A segurada renuncia à aposentadoria anteriormente concedida."
+    ) == ("RETIREMENT", "RENOUNCED")
+    assert service.classify_with_effect(
+        "Resolve transformar a aposentadoria por incapacidade permanente em aposentadoria voluntária."
+    ) == ("RETIREMENT", "TRANSFORMED")
+
+
+def test_generic_transformation_near_retirement_is_not_an_act() -> None:
+    service = ClassificationService()
+    text = "Dispõe sobre transformação do cargo e requisitos futuros para aposentadoria."
+    assert service.classify(text) == "UNKNOWN"
+
+
 def test_appointment_is_classified_but_not_relevant() -> None:
     service = ClassificationService()
     category = service.classify("É nomeado João Silva para cargo no Estado do Tocantins")
@@ -88,6 +116,29 @@ def test_isolated_cession_is_relevant_for_active_payroll_but_not_prev() -> None:
     assert service.is_relevant(category) is True
     assert category_allowed_for_scope("GURUPI_PREF", category) is True
     assert category_allowed_for_scope("PALMAS_PREV", category) is False
+
+
+def test_ceder_and_requisition_require_server_context() -> None:
+    service = ClassificationService()
+
+    cession = service.classify("Resolve ceder a servidora MARIA DA SILVA para outro órgão.")
+    requisition = service.classify("Resolve requisitar o servidor JOÃO DA SILVA para esta Secretaria.")
+
+    assert cession == "CESSION"
+    assert requisition == "REQUISITION"
+    assert category_allowed_for_scope("GURUPI_PREF", requisition) is True
+    assert category_allowed_for_scope("GURUPI_PREV", requisition) is False
+
+
+def test_material_requisition_and_space_cession_are_not_functional_events() -> None:
+    service = ClassificationService()
+
+    assert service.classify(
+        "Processo de requisição de materiais destinados ao servidor responsável."
+    ) == "UNKNOWN"
+    assert service.classify(
+        "Autoriza ceder espaço para atendimento do servidor público."
+    ) == "UNKNOWN"
 
 
 def test_concessao_does_not_match_cessao() -> None:
@@ -179,6 +230,11 @@ def test_generic_leave_is_not_relevant_without_authorized_reason() -> None:
     assert service.classify("Autoriza afastamento temporário do servidor.") == "UNKNOWN"
 
 
+def test_license_prize_is_not_payment_interruption_by_itself() -> None:
+    service = ClassificationService()
+    assert service.classify("Concede licença-prêmio à servidora pelo prazo de 90 dias.") == "UNKNOWN"
+
+
 def test_abandonment_of_position_is_functional_event() -> None:
     service = ClassificationService()
     category = service.classify("Aplica demissão por abandono de cargo ao servidor público.")
@@ -195,6 +251,15 @@ def test_server_death_is_relevant_for_active_payroll() -> None:
     category = service.classify("Declara vacância em razão do falecimento do servidor JOÃO DA SILVA.")
     assert category == "DEATH"
     assert category_allowed_for_scope("GURUPI_PREF", category) is True
+    assert category_allowed_for_scope("GURUPI_PREV", category) is False
+
+
+def test_retiree_death_is_relevant_only_for_prev() -> None:
+    service = ClassificationService()
+    category = service.classify("Registra o óbito do aposentado JOÃO DA SILVA.")
+    assert category == "BENEFICIARY_DEATH"
+    assert category_allowed_for_scope("GURUPI_PREV", category) is True
+    assert category_allowed_for_scope("GURUPI_PREF", category) is False
 
 
 def test_pensioner_death_is_relevant_for_prev() -> None:
@@ -202,6 +267,50 @@ def test_pensioner_death_is_relevant_for_prev() -> None:
     category = service.classify("Registra o óbito da pensionista MARIA DA SILVA e encerra o benefício.")
     assert category == "PENSION"
     assert category_allowed_for_scope("PALMAS_PREV", category) is True
+
+
+def test_isolated_pension_terms_are_not_events() -> None:
+    service = ClassificationService()
+
+    assert service.classify(
+        "A lei disciplina a aposentadoria e a pensão por morte dos segurados."
+    ) == "UNKNOWN"
+    assert service.classify(
+        "Relação cadastral de aposentados, pensionistas e dependentes do regime próprio."
+    ) == "UNKNOWN"
+
+
+def test_pension_grant_restoration_and_review_are_events() -> None:
+    service = ClassificationService()
+
+    assert service.classify_with_effect(
+        "Resolve conceder pensão por morte à beneficiária MARIA DA SILVA."
+    ) == ("PENSION", "GRANTED")
+    assert service.classify_with_effect(
+        "Dispõe sobre o restabelecimento da pensão por morte de MARIA DA SILVA."
+    ) == ("PENSION", "RESTORED")
+    assert service.classify_with_effect(
+        "Promove a revisão do benefício de pensão de MARIA DA SILVA."
+    ) == ("PENSION", "REVISED")
+
+
+def test_restored_pension_is_not_mistaken_for_historical_suspension() -> None:
+    service = ClassificationService()
+    text = (
+        "Dispõe sobre o reestabelecimento de pensão por morte. "
+        "A decisão determinou o restabelecimento do benefício com efeitos retroativos "
+        "à data da suspensão. Art. 1º Restabelecer o benefício de pensão por morte."
+    )
+    assert service.classify_with_effect(text) == ("PENSION", "RESTORED")
+
+
+def test_pension_extinction_by_marriage_is_an_event() -> None:
+    service = ClassificationService()
+    category, effect = service.classify_with_effect(
+        "Determina a extinção da pensão da dependente em razão de casamento ou união estável."
+    )
+    assert category == "PENSION"
+    assert effect == "ENDED"
 
 
 def test_pension_end_by_loss_of_dependent_status_is_prev_event() -> None:
@@ -219,9 +328,78 @@ def test_benefit_suspension_is_prev_event() -> None:
     category, effect = service.classify_with_effect(
         "Fica suspenso o pagamento do benefício de aposentadoria do segurado."
     )
-    assert category == "SUSPENSION"
+    assert category == "BENEFIT_SUSPENSION"
     assert effect == "SUSPENDED"
     assert category_allowed_for_scope("TOCANTINS_IGEPREV", category) is True
+
+
+def test_proof_of_life_warning_is_not_an_actual_suspension() -> None:
+    service = ClassificationService()
+    text = (
+        "A falta de prova de vida poderá acarretar a suspensão do pagamento do benefício."
+    )
+    assert service.classify(text) == "UNKNOWN"
+
+
+def test_actual_proof_of_life_suspension_and_payment_block_are_events() -> None:
+    service = ClassificationService()
+
+    assert service.classify_with_effect(
+        "Fica suspenso o pagamento do benefício da pensionista por ausência de prova de vida."
+    ) == ("BENEFIT_SUSPENSION", "SUSPENDED")
+    assert service.classify_with_effect(
+        "Fica bloqueado o pagamento da aposentadoria por ausência de recadastramento."
+    ) == ("BENEFIT_SUSPENSION", "BLOCKED")
+    assert service.classify("Campanha anual de prova de vida e recadastramento.") == "UNKNOWN"
+
+
+def test_generic_previdentiary_benefit_change_is_relevant_only_for_prev() -> None:
+    service = ClassificationService()
+
+    cancelled = service.classify_with_effect(
+        "Fica cancelado o benefício previdenciário de JOÃO DA SILVA."
+    )
+    restored = service.classify_with_effect(
+        "Fica restabelecido o benefício previdenciário de MARIA DA SILVA."
+    )
+
+    assert cancelled == ("BENEFIT_CHANGE", "CANCELLED")
+    assert restored == ("BENEFIT_CHANGE", "RESTORED")
+    assert category_allowed_for_scope("PALMAS_PREV", "BENEFIT_CHANGE") is True
+    assert category_allowed_for_scope("PALMAS_PREF", "BENEFIT_CHANGE") is False
+
+
+def test_contract_cancellation_is_not_a_previdentiary_benefit_change() -> None:
+    service = ClassificationService()
+    assert service.classify("Cancelamento do contrato de fornecimento de vale-benefício.") == "UNKNOWN"
+
+
+def test_improper_accumulation_needs_an_actual_payment_action() -> None:
+    service = ClassificationService()
+
+    assert service.classify("É vedada a acumulação indevida de benefícios.") == "UNKNOWN"
+    assert service.classify_with_effect(
+        "Fica suspenso o pagamento do benefício previdenciário por acumulação indevida."
+    ) == ("BENEFIT_SUSPENSION", "SUSPENDED")
+
+
+def test_vacation_suspension_is_functional_only() -> None:
+    service = ClassificationService()
+    category, effect = service.classify_with_effect(
+        "Determina a suspensão de férias do servidor público municipal."
+    )
+    assert category == "SUSPENSION"
+    assert effect == "SUSPENDED"
+    assert category_allowed_for_scope("GURUPI_PREF", category) is True
+    assert category_allowed_for_scope("GURUPI_PREV", category) is False
+
+
+def test_beneficiary_exclusion_is_previdenciary_only() -> None:
+    service = ClassificationService()
+    category = service.classify("Fica a beneficiária excluída da relação previdenciária.")
+    assert category == "BENEFIT_EXCLUSION"
+    assert category_allowed_for_scope("PALMAS_PREV", category) is True
+    assert category_allowed_for_scope("PALMAS_PREF", category) is False
 
 
 def test_function_dispensation_and_designation_are_functional_only() -> None:

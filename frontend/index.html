@@ -547,6 +547,13 @@
         gap: 0.65rem;
       }
 
+      .history-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.45rem;
+        align-items: stretch;
+      }
+
       .history-item {
         width: 100%;
         border: 1px solid var(--slate-200);
@@ -579,6 +586,21 @@
         margin-top: 0.35rem;
         color: var(--slate-500);
         font-size: 0.72rem;
+      }
+
+      .history-delete {
+        width: 38px;
+        border: 1px solid #f0c7c7;
+        border-radius: 10px;
+        background: #fff8f8;
+        color: var(--red-600);
+        cursor: pointer;
+        font-size: 1rem;
+      }
+
+      .history-delete:hover {
+        border-color: var(--red-600);
+        background: #fff0f0;
       }
 
       .empty-note {
@@ -622,6 +644,17 @@
         font-size: 0.88rem;
       }
 
+      .results-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 0.55rem;
+      }
+
+      .results-toolbar [hidden] {
+        display: none !important;
+      }
+
       .secondary-button,
       .review-button {
         display: inline-flex;
@@ -643,6 +676,64 @@
       .review-button:hover {
         border-color: var(--blue-500);
         color: var(--blue-600);
+      }
+
+      .danger-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #efb9b9;
+        border-radius: 10px;
+        background: #fff7f7;
+        color: var(--red-600);
+        padding: 0.55rem 0.8rem;
+        cursor: pointer;
+        font-size: 0.78rem;
+        font-weight: 780;
+      }
+
+      .danger-button:hover:not(:disabled) {
+        border-color: var(--red-600);
+        background: #fff0f0;
+      }
+
+      .danger-button:disabled,
+      .secondary-button:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+
+      .progress-panel {
+        margin-bottom: 1rem;
+        border: 1px solid #cfe3f8;
+        border-radius: 12px;
+        background: #f6faff;
+        padding: 0.85rem;
+      }
+
+      .progress-copy {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 0.55rem;
+        color: var(--slate-700);
+        font-size: 0.8rem;
+        font-weight: 720;
+      }
+
+      .progress-track {
+        height: 10px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: #dceaf7;
+      }
+
+      .progress-bar {
+        width: 0;
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, var(--blue-500), #32a0ee);
+        transition: width 240ms ease;
       }
 
       .summary-grid {
@@ -706,8 +797,28 @@
       .result-person {
         margin-bottom: 0.3rem;
         color: var(--navy-900);
+      }
+
+      .result-person span,
+      .result-found-name span {
+        display: block;
+        color: var(--slate-500);
+        font-size: 0.68rem;
+        font-weight: 750;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+
+      .result-person strong {
+        display: block;
         font-size: 1rem;
         font-weight: 820;
+      }
+
+      .result-found-name {
+        margin: 0.2rem 0 0.45rem;
+        color: var(--slate-700);
+        font-size: 0.82rem;
       }
 
       .badges {
@@ -1011,7 +1122,28 @@
               <h2 id="resultsTitle">Resultado da pesquisa</h2>
               <p id="resultsSubtitle">Confira os atos e suas evidências oficiais.</p>
             </div>
-            <a id="exportLink" class="secondary-button" href="#" download>Baixar relatório CSV</a>
+            <div class="results-toolbar">
+              <button id="stopSearch" class="secondary-button" type="button" hidden>Parar pesquisa</button>
+              <button id="deleteSearch" class="danger-button" type="button">Excluir pesquisa</button>
+              <a id="exportLink" class="secondary-button" href="#" download>Baixar relatório CSV</a>
+            </div>
+          </div>
+          <div id="progressPanel" class="progress-panel" role="status" aria-live="polite">
+            <div class="progress-copy">
+              <span id="progressStatus">Preparando pesquisa...</span>
+              <strong id="progressValue">0%</strong>
+            </div>
+            <div
+              id="progressTrack"
+              class="progress-track"
+              role="progressbar"
+              aria-label="Progresso da pesquisa"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <div id="progressBar" class="progress-bar"></div>
+            </div>
           </div>
           <div id="summaryGrid" class="summary-grid"></div>
           <div id="sourceAlerts" class="source-alerts"></div>
@@ -1034,6 +1166,7 @@
         coverage: [],
         currentSearchId: null,
         resultData: null,
+        pollTimer: null,
       };
 
       const elements = {
@@ -1055,7 +1188,14 @@
         historyList: document.querySelector("#historyList"),
         resultsSection: document.querySelector("#resultsSection"),
         resultsSubtitle: document.querySelector("#resultsSubtitle"),
+        stopSearch: document.querySelector("#stopSearch"),
+        deleteSearch: document.querySelector("#deleteSearch"),
         exportLink: document.querySelector("#exportLink"),
+        progressPanel: document.querySelector("#progressPanel"),
+        progressStatus: document.querySelector("#progressStatus"),
+        progressValue: document.querySelector("#progressValue"),
+        progressTrack: document.querySelector("#progressTrack"),
+        progressBar: document.querySelector("#progressBar"),
         summaryGrid: document.querySelector("#summaryGrid"),
         sourceAlerts: document.querySelector("#sourceAlerts"),
         resultList: document.querySelector("#resultList"),
@@ -1070,15 +1210,20 @@
         ABANDONMENT_OF_POSITION: "Abandono de cargo",
         DEATH: "Falecimento",
         SUSPENSION: "Suspensão",
+        BENEFIT_SUSPENSION: "Suspensão de benefício",
+        BENEFICIARY_DEATH: "Óbito de beneficiário",
         RELEVANT_LEAVE: "Afastamento relevante",
         CESSION: "Cessão",
+        REQUISITION: "Requisição de servidor",
         MUNICIPAL_TO_STATE: "Movimentação para o Estado",
         POSSIBLE_INTERGOVERNMENTAL_MOVEMENT: "Possível movimentação entre órgãos",
         FUNCTION_DISPENSATION: "Dispensa de função",
         DESIGNATION: "Designação",
         EXCLUSION: "Exclusão",
+        BENEFIT_EXCLUSION: "Exclusão de beneficiário",
         RETIREMENT: "Aposentadoria",
         PENSION: "Pensão",
+        BENEFIT_CHANGE: "Alteração de benefício",
         UNKNOWN: "Ato a revisar",
       };
 
@@ -1086,6 +1231,21 @@
         GRANTED: "Concedido",
         REQUESTED: "A pedido",
         REVOKED: "Revogado",
+        CANCELLED: "Cancelado",
+        SUSPENDED: "Suspenso",
+        RESTORED: "Restabelecido",
+        ENDED: "Encerrado",
+        EXTENDED: "Prorrogado",
+        MODIFIED: "Alterado",
+        INFORMATIONAL: "Informativo",
+        REVERSED: "Revertido para atividade",
+        ANNULLED: "Anulado",
+        BLOCKED: "Pagamento bloqueado",
+        REVISED: "Revisado",
+        RENOUNCED: "Renunciado",
+        TRANSFORMED: "Transformado",
+        RECTIFIED: "Retificado",
+        ADJUSTED: "Reajustado",
         DENIED: "Negado",
         UNKNOWN: "Efeito não identificado",
       };
@@ -1096,6 +1256,22 @@
         FALSE_POSITIVE: "Não se aplica",
         IGNORED: "Ignorado",
       };
+
+      const searchStatusLabels = {
+        PENDING: "Aguardando início",
+        RUNNING: "Pesquisando nos Diários Oficiais",
+        CANCEL_REQUESTED: "Interrompendo com segurança",
+        CANCELLED: "Pesquisa interrompida",
+        COMPLETED: "Pesquisa concluída",
+        PARTIAL: "Pesquisa concluída parcialmente",
+        FAILED: "Não foi possível concluir a pesquisa",
+      };
+
+      const activeSearchStatuses = new Set(["PENDING", "RUNNING", "CANCEL_REQUESTED"]);
+
+      function isSearchActive(status) {
+        return activeSearchStatuses.has(String(status || ""));
+      }
 
       function escapeHtml(value) {
         return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -1116,13 +1292,26 @@
 
       function parseNames() {
         const seen = new Set();
+        const ignoredHeaders = new Set([
+          "NOME",
+          "NOMES",
+          "NOME COMPLETO",
+          "NOME DO SERVIDOR",
+          "NOME DA SERVIDORA",
+          "SERVIDOR",
+          "SERVIDORA",
+          "SERVIDORES",
+          "FUNCIONARIO",
+          "FUNCIONARIA",
+        ]);
         return elements.names.value
           .split(/\r?\n/)
           .map((name) => name.trim().replace(/\s+/g, " "))
           .filter((name) => {
             const normalized = name.toLocaleUpperCase("pt-BR");
-            if (!name || seen.has(normalized)) return false;
-            seen.add(normalized);
+            const comparable = normalized.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            if (!name || ignoredHeaders.has(comparable) || seen.has(comparable)) return false;
+            seen.add(comparable);
             return true;
           });
       }
@@ -1297,7 +1486,7 @@
         if (!unknown) payload.sources = selectedSources();
 
         setSubmitting(true);
-        setFormMessage("Aguarde. Algumas fontes podem levar alguns minutos para responder.");
+        setFormMessage("Iniciando a pesquisa...");
         try {
           const search = await api("/api/searches", {
             method: "POST",
@@ -1305,9 +1494,11 @@
           });
           state.currentSearchId = search.search_id;
           window.history.replaceState({}, "", `?search=${encodeURIComponent(search.search_id)}`);
-          await loadResults(search.search_id, true);
+          renderResults({ search, results: [] });
+          elements.resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
           await loadHistory();
-          setFormMessage("Pesquisa concluída.");
+          setFormMessage("Pesquisa iniciada. O progresso será atualizado automaticamente.");
+          monitorSearch(search.search_id);
         } catch (error) {
           setFormMessage(error.message, true);
         } finally {
@@ -1332,6 +1523,26 @@
             <span>${escapeHtml(label)}</span>
           </div>
         `).join("");
+      }
+
+      function renderProgress(search) {
+        const status = String(search.status || "PENDING");
+        const progress = Math.max(0, Math.min(100, Number(search.progress_percentage) || 0));
+        const active = isSearchActive(status);
+
+        elements.progressStatus.textContent = searchStatusLabels[status] || status;
+        elements.progressValue.textContent = `${progress}%`;
+        elements.progressBar.style.width = `${progress}%`;
+        elements.progressTrack.setAttribute("aria-valuenow", String(progress));
+        elements.stopSearch.hidden = !active;
+        elements.stopSearch.disabled = status === "CANCEL_REQUESTED";
+        elements.stopSearch.textContent = status === "CANCEL_REQUESTED"
+          ? "Interrompendo..."
+          : "Parar pesquisa";
+        elements.deleteSearch.disabled = active;
+        elements.deleteSearch.title = active
+          ? "Pare a pesquisa antes de excluí-la"
+          : "Excluir esta pesquisa e seus resultados";
       }
 
       function renderSourceAlerts(search) {
@@ -1364,6 +1575,10 @@
         const excerpt = String(result.excerpt || "Trecho não disponível.")
           .replace(/\s+/g, " ")
           .trim();
+        const searchedName = result.original_name || "Nome pesquisado não informado";
+        const foundName = result.found_name || "";
+        const namesDiffer = foundName
+          && String(foundName).toLocaleUpperCase("pt-BR") !== String(searchedName).toLocaleUpperCase("pt-BR");
         const officialLink = result.original_url
           ? `<a class="official-link" href="${escapeHtml(result.original_url)}" target="_blank" rel="noopener noreferrer">Abrir publicação oficial ↗</a>`
           : "";
@@ -1372,7 +1587,16 @@
           <article class="result-item" data-result-id="${escapeHtml(result.result_id)}">
             <div class="result-topline">
               <div>
-                <div class="result-person">${escapeHtml(result.original_name || result.found_name || "Nome não informado")}</div>
+                <div class="result-person">
+                  <span>Nome pesquisado</span>
+                  <strong>${escapeHtml(searchedName)}</strong>
+                </div>
+                ${namesDiffer ? `
+                  <div class="result-found-name">
+                    <span>Nome encontrado no Diário</span>
+                    ${escapeHtml(foundName)}
+                  </div>
+                ` : ""}
                 <div class="badges">
                   <span class="badge">${escapeHtml(category)}</span>
                   <span class="badge is-source">${escapeHtml(sourceName(result.source_id))}</span>
@@ -1401,33 +1625,54 @@
       function renderResults(data) {
         const search = data.search || {};
         const results = data.results || [];
+        const status = String(search.status || "PENDING");
+        const active = isSearchActive(status);
         state.resultData = data;
         elements.resultsSection.hidden = false;
         elements.exportLink.href = `/api/searches/${encodeURIComponent(search.search_id)}/report.csv`;
-        elements.resultsSubtitle.textContent = results.length
-          ? `${results.length} ${results.length === 1 ? "ocorrência encontrada" : "ocorrências encontradas"}. Revise os itens antes de utilizar o relatório.`
-          : "Nenhuma ocorrência relevante foi localizada nas fontes concluídas.";
+        if (active) {
+          elements.resultsSubtitle.textContent = results.length
+            ? `${results.length} ${results.length === 1 ? "ocorrência localizada até agora" : "ocorrências localizadas até agora"}. A pesquisa continua em andamento.`
+            : "A pesquisa está em andamento. Os resultados aparecerão aqui automaticamente.";
+        } else if (status === "CANCELLED") {
+          elements.resultsSubtitle.textContent = "A pesquisa foi interrompida. Os resultados já encontrados foram preservados.";
+        } else {
+          elements.resultsSubtitle.textContent = results.length
+            ? `${results.length} ${results.length === 1 ? "ocorrência encontrada" : "ocorrências encontradas"}. Revise os itens antes de utilizar o relatório.`
+            : "Nenhuma ocorrência relevante foi localizada nas fontes concluídas.";
+        }
+        renderProgress(search);
         renderSummary(search, results);
         renderSourceAlerts(search);
         elements.resultList.innerHTML = results.length
           ? results.map(resultCard).join("")
-          : '<div class="empty-note">A pesquisa terminou sem ocorrências. Confira acima se todas as fontes foram concluídas normalmente.</div>';
+          : `<div class="empty-note">${active
+              ? "Pesquisa em andamento. Aguarde a atualização automática."
+              : status === "CANCELLED"
+                ? "A pesquisa foi interrompida antes de localizar ocorrências."
+                : "A pesquisa terminou sem ocorrências. Confira acima se todas as fontes foram concluídas normalmente."
+            }</div>`;
       }
 
       async function loadResults(searchId, shouldScroll = false) {
         try {
           const data = await api(`/api/searches/${encodeURIComponent(searchId)}/results`);
-          state.currentSearchId = searchId;
+          if (state.currentSearchId !== searchId) return null;
           renderResults(data);
           if (shouldScroll) {
             elements.resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
           }
+          return data;
         } catch (error) {
           showToast(error.message);
+          return null;
         }
       }
 
       function historyItem(search) {
+        const row = document.createElement("div");
+        row.className = "history-row";
+
         const button = document.createElement("button");
         button.type = "button";
         button.className = "history-item";
@@ -1440,10 +1685,24 @@
         const period = document.createElement("span");
         period.textContent = `${formatDate(search.start_date)} a ${formatDate(search.end_date)}`;
         const count = document.createElement("span");
-        count.textContent = `${search.total_results || 0} resultado(s)`;
+        const status = String(search.status || "PENDING");
+        count.textContent = isSearchActive(status)
+          ? `${search.progress_percentage || 0}% · em andamento`
+          : `${search.total_results || 0} resultado(s)`;
         meta.append(period, count);
         button.append(title, meta);
-        return button;
+
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "history-delete";
+        deleteButton.dataset.deleteSearchId = search.search_id;
+        deleteButton.dataset.searchStatus = status;
+        deleteButton.setAttribute("aria-label", `Excluir ${title.textContent}`);
+        deleteButton.title = "Excluir pesquisa";
+        deleteButton.textContent = "×";
+
+        row.append(button, deleteButton);
+        return row;
       }
 
       async function loadHistory() {
@@ -1463,6 +1722,116 @@
           recent.forEach((search) => elements.historyList.append(historyItem(search)));
         } catch (error) {
           elements.historyList.innerHTML = `<div class="empty-note">${escapeHtml(error.message)}</div>`;
+        }
+      }
+
+      function stopPolling() {
+        window.clearTimeout(state.pollTimer);
+        state.pollTimer = null;
+      }
+
+      function monitorSearch(searchId) {
+        stopPolling();
+
+        const tick = async () => {
+          if (state.currentSearchId !== searchId) return;
+          const data = await loadResults(searchId);
+          if (state.currentSearchId !== searchId) return;
+          if (!data) {
+            state.pollTimer = window.setTimeout(tick, 1800);
+            return;
+          }
+
+          await loadHistory();
+          const status = String(data.search?.status || "PENDING");
+          if (isSearchActive(status)) {
+            setFormMessage(
+              status === "CANCEL_REQUESTED"
+                ? "Interrompendo a pesquisa com segurança..."
+                : "Pesquisa em andamento. O progresso é atualizado automaticamente."
+            );
+            state.pollTimer = window.setTimeout(tick, 1500);
+            return;
+          }
+
+          stopPolling();
+          if (status === "COMPLETED") {
+            setFormMessage("Pesquisa concluída.");
+          } else if (status === "CANCELLED") {
+            setFormMessage("Pesquisa interrompida. Você já pode excluí-la ou consultar os resultados parciais.");
+          } else if (status === "PARTIAL") {
+            setFormMessage("Pesquisa concluída com avisos em uma ou mais fontes.", true);
+          } else if (status === "FAILED") {
+            setFormMessage("Não foi possível concluir esta pesquisa. Consulte os avisos das fontes.", true);
+          }
+        };
+
+        tick();
+      }
+
+      async function openSearch(searchId, shouldScroll = true) {
+        stopPolling();
+        state.currentSearchId = searchId;
+        window.history.replaceState({}, "", `?search=${encodeURIComponent(searchId)}`);
+        const data = await loadResults(searchId, shouldScroll);
+        if (data && isSearchActive(data.search?.status)) monitorSearch(searchId);
+      }
+
+      async function stopCurrentSearch() {
+        const searchId = state.currentSearchId;
+        if (!searchId) return;
+        elements.stopSearch.disabled = true;
+        try {
+          const search = await api(`/api/searches/${encodeURIComponent(searchId)}/cancel`, {
+            method: "POST",
+          });
+          renderResults({ search, results: state.resultData?.results || [] });
+          setFormMessage(search.message || "Interrupção solicitada.");
+          monitorSearch(searchId);
+        } catch (error) {
+          showToast(error.message);
+          elements.stopSearch.disabled = false;
+        }
+      }
+
+      async function deleteSearchById(searchId, knownStatus = null) {
+        const currentStatus = searchId === state.currentSearchId
+          ? state.resultData?.search?.status
+          : knownStatus;
+
+        if (isSearchActive(currentStatus)) {
+          const shouldStop = window.confirm(
+            "Esta pesquisa ainda está em andamento. Deseja solicitar a interrupção agora? Depois que ela parar, você poderá excluí-la."
+          );
+          if (!shouldStop) return;
+          try {
+            await api(`/api/searches/${encodeURIComponent(searchId)}/cancel`, { method: "POST" });
+            if (searchId === state.currentSearchId) monitorSearch(searchId);
+            await loadHistory();
+            showToast("Interrupção solicitada. Aguarde o encerramento para excluir.");
+          } catch (error) {
+            showToast(error.message);
+          }
+          return;
+        }
+
+        if (!window.confirm("Excluir esta pesquisa e todos os resultados salvos?")) return;
+        try {
+          await api(`/api/searches/${encodeURIComponent(searchId)}`, { method: "DELETE" });
+          if (searchId === state.currentSearchId) {
+            stopPolling();
+            state.currentSearchId = null;
+            state.resultData = null;
+            elements.resultsSection.hidden = true;
+            const url = new URL(window.location.href);
+            url.searchParams.delete("search");
+            window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+            setFormMessage("");
+          }
+          await loadHistory();
+          showToast("Pesquisa excluída.");
+        } catch (error) {
+          showToast(error.message);
         }
       }
 
@@ -1497,12 +1866,17 @@
       elements.searchForm.addEventListener("submit", submitSearch);
       elements.refreshHistory.addEventListener("click", loadHistory);
       elements.historyList.addEventListener("click", (event) => {
+        const deleteButton = event.target.closest("[data-delete-search-id]");
+        if (deleteButton) {
+          deleteSearchById(deleteButton.dataset.deleteSearchId, deleteButton.dataset.searchStatus);
+          return;
+        }
         const item = event.target.closest("[data-search-id]");
         if (!item) return;
-        const searchId = item.dataset.searchId;
-        window.history.replaceState({}, "", `?search=${encodeURIComponent(searchId)}`);
-        loadResults(searchId, true);
+        openSearch(item.dataset.searchId, true);
       });
+      elements.stopSearch.addEventListener("click", stopCurrentSearch);
+      elements.deleteSearch.addEventListener("click", () => deleteSearchById(state.currentSearchId));
       elements.resultList.addEventListener("click", (event) => {
         const button = event.target.closest("[data-review]");
         if (!button) return;
@@ -1515,7 +1889,7 @@
         await Promise.all([checkConnection(), loadCoverage(), loadHistory()]);
         updateUnknownState();
         const requestedSearch = new URLSearchParams(window.location.search).get("search");
-        if (requestedSearch) await loadResults(requestedSearch, true);
+        if (requestedSearch) await openSearch(requestedSearch, true);
       }
 
       initialize();

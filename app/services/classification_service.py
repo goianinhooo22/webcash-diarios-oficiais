@@ -74,22 +74,53 @@ def _is_retirement_act(normalized: str) -> bool:
         r"\bCASSAD[AO]\s+(?:A\s+)?APOSENTADORIA\b",
         r"\bSUSPENS[AO]\w*\s+(?:DO\s+PAGAMENTO\s+DA\s+)?APOSENTADORIA\b",
         r"\bRESTABELEC\w*\s+(?:O\s+PAGAMENTO\s+DA\s+)?APOSENTADORIA\b",
+        r"\bREVERSAO\s+(?:DE|DA)\s+APOSENTADORIA\b",
+        r"\bREVERTER\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bFICA\s+REVERTID[AO]\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bAPOSENTADORIA\b.{0,100}\bREVERTID[AO]\b",
+        r"\bRENUNCI(?:A|AR|OU)\b.{0,100}\bAPOSENTADORIA\b",
+        r"\bANUL(?:AR|AD[AO]|ACAO)\b.{0,100}\bAPOSENTADORIA\b",
+        r"\bCANCEL(?:AR|AD[AO]|AMENTO)\b.{0,100}\bAPOSENTADORIA\b",
+        r"\bINDEFER(?:IR|E|ID[AO])\b.{0,140}\bAPOSENTADORIA\b",
+        r"\bAPOSENTADORIA\b.{0,140}\bINDEFERID[AO]\b",
+        r"\b(?:PROMOVER|CONCEDER|DEFERIR|INDEFERIR)\b.{0,100}\bREVISAO\b.{0,140}\bAPOSENTADORIA\b",
+        r"\bREVISAO\s+(?:DO\s+BENEFICIO\s+PREVIDENCIARIO\s+DE|DA)\s+APOSENTADORIA\b",
+        r"\bTRANSFORMAR\s+(?:A\s+)?APOSENTADORIA\b",
+        r"\bTRANSFORMACAO\s+DA\s+APOSENTADORIA\s+(?:POR|DE)\b",
     )
     return any(re.search(pattern, normalized) for pattern in patterns)
 
 
 def _is_pension_event(normalized: str) -> bool:
-    if any(
-        _contains_exact(normalized, term)
-        for term in ("PENSAO", "PENSIONISTA", "PENSIONISTAS")
-    ):
+    pension_target = (
+        r"(?:PENSAO|PENSIONISTA(?:S)?|COTA\s+(?:DA\s+)?PENSAO|"
+        r"COTA\s+PREVIDENCIARIA)"
+    )
+    pension_action = (
+        r"(?:CONCEDER|CONCEDE|CONCEDID[AO]|DEFERIR|DEFERID[AO]|"
+        r"INDEFERIR|INDEFERID[AO]|IMPLANTAR|IMPLANTAD[AO]|"
+        r"SUSPENDER|SUSPENS(?:AO|A|O)|BLOQUEAR|BLOQUEAD[AO]|BLOQUEIO|"
+        r"CESSAR|CESSAD[AO]|CESSACAO|EXTINGUIR|EXTINGUE|EXTINT[AO]|EXTINCAO|"
+        r"ENCERRAR|ENCERRAD[AO]|ENCERRAMENTO|CANCELAR|CANCELAD[AO]|CANCELAMENTO|"
+        r"ANULAR|ANULAD[AO]|ANULACAO|RESTABELEC\w*|REESTABELEC\w*|"
+        r"REATIVAR|REATIVAD[AO]|"
+        r"REVISAR|REVISAO|RETIFICAR|RETIFICACAO|REAJUSTAR|REAJUSTE)"
+    )
+    action_patterns = (
+        rf"\b{pension_action}\b.{{0,200}}\b{pension_target}\b",
+        rf"\b{pension_target}\b.{{0,200}}\b{pension_action}\b",
+    )
+    if any(re.search(pattern, normalized) for pattern in action_patterns):
         return True
 
     dependent_end_patterns = (
-        r"\bPERDA\s+DA\s+QUALIDADE\s+DE\s+DEPENDENTE\b",
+        r"\b(?:DETERMINA|DECLARA|RECONHECE|FORMALIZA)\b.{0,160}\bPERDA\s+DA\s+QUALIDADE\s+DE\s+(?:DEPENDENTE|BENEFICIARI[OA])\b",
         r"\bCESSA\w*\s+(?:A\s+)?COTA\s+(?:POR|DO)\s+DEPENDENTE\b",
         r"\bEXTING\w*\s+(?:A\s+)?COTA\s+(?:POR|DO)\s+DEPENDENTE\b",
-        r"\bPENSIONISTA\s+TEMPORARI[OA]\b",
+        r"\b(?:MORTE|OBITO|FALECIMENTO)\s+(?:DO|DA|DE)\s+PENSIONISTA\b",
+        r"\bPENSIONISTA\b.{0,120}\b(?:MORTE|OBITO|FALECIMENTO)\b",
+        r"\bCESSACAO\s+DA\s+(?:INCAPACIDADE|INVALIDEZ)\b.{0,180}\b(?:DEPENDENTE|PENSIONISTA|PENSAO)\b",
+        r"\b(?:DEPENDENTE|PENSIONISTA|PENSAO)\b.{0,180}\bCESSACAO\s+DA\s+(?:INCAPACIDADE|INVALIDEZ)\b",
     )
     return any(re.search(pattern, normalized) for pattern in dependent_end_patterns)
 
@@ -128,15 +159,122 @@ def _is_abandonment_event(normalized: str) -> bool:
 
 
 def _is_suspension_event(normalized: str) -> bool:
-    patterns = (
-        r"\bSUSPEND(?:ER|E|A|IDO|IDA)\b.{0,180}\b(?:SERVIDOR(?:A)?|PAGAMENTO|BENEFICIO|PROVENTO|APOSENTADORIA|PENSAO)\b",
-        r"\bSUSPENSAO\b.{0,180}\b(?:DO\s+PAGAMENTO|DE\s+PAGAMENTO|DO\s+BENEFICIO|DA\s+APOSENTADORIA|DA\s+PENSAO|DO\s+SERVIDOR|DA\s+SERVIDORA)\b",
-        r"\bPENALIDADE\s+DE\s+SUSPENSAO\b",
-        r"\bFICA\s+SUSPENS[OA]\b.{0,180}\b(?:PAGAMENTO|BENEFICIO|PROVENTO|APOSENTADORIA|PENSAO)\b",
+    target = r"(?:SERVIDOR(?:A)?|PAGAMENTO|BENEFICIO|PROVENTO|APOSENTADORIA|PENSAO|REMUNERACAO)"
+    conclusive_patterns = (
+        rf"\bFICA\s+(?:SUSPENS[OA]|BLOQUEAD[OA])\b.{{0,220}}\b{target}\b",
+        rf"\b{target}\b.{{0,220}}\bFICA\s+(?:SUSPENS[OA]|BLOQUEAD[OA])\b",
+        rf"\b(?:RESOLVE|DETERMINA|DECIDE|APLICA|IMPOE)\b.{{0,100}}\b(?:SUSPENDER|BLOQUEAR)\b.{{0,220}}\b{target}\b",
+        rf"\b(?:SUSPENDER|BLOQUEAR)\s+(?:O|A|OS|AS)\b.{{0,80}}\b{target}\b",
+        r"\b(?:APLICA|IMPOE|IMPOSTA)\b.{0,100}\bPENALIDADE\s+DE\s+SUSPENSAO\b",
     )
-    if any(re.search(pattern, normalized) for pattern in patterns):
+    if any(re.search(pattern, normalized) for pattern in conclusive_patterns):
         return True
-    return False
+
+    prospective_patterns = (
+        r"\b(?:PODERA|PODERAO|SUJEIT[OA]S?|EVITAR|ACARRETARA|IMPLICARA)\b.{0,180}\b(?:SUSPENSAO|BLOQUEIO)\b",
+        r"\bSOB\s+PENA\s+DE\s+(?:SUSPENSAO|BLOQUEIO)\b",
+        r"\bCASO\s+NAO\b.{0,220}\b(?:SUSPENS[AO]|BLOQUEIO)\b",
+        r"\bNAO\s+(?:REALIZAR|EFETUAR|COMPARECER)\b.{0,220}\b(?:SUSPENS[AO]|BLOQUEIO)\b",
+    )
+    if any(re.search(pattern, normalized) for pattern in prospective_patterns):
+        return False
+
+    restoration_patterns = (
+        r"\b(?:RESTABELEC|REESTABELEC)\w*\b.{0,220}\b(?:BENEFICIO|APOSENTADORIA|PENSAO|PROVENTO)\b",
+        r"\b(?:BENEFICIO|APOSENTADORIA|PENSAO|PROVENTO)\b.{0,220}\b(?:RESTABELEC|REESTABELEC)\w*\b",
+    )
+    if any(re.search(pattern, normalized) for pattern in restoration_patterns):
+        return False
+
+    descriptive_patterns = (
+        rf"\b(?:SUSPENSAO|BLOQUEIO)\b.{{0,180}}\b{target}\b",
+        rf"\b{target}\b.{{0,180}}\b(?:SUSPENS[OA]|SUSPENSAO|BLOQUEAD[OA]|BLOQUEIO)\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in descriptive_patterns)
+
+
+def _is_previdenciary_suspension(normalized: str) -> bool:
+    previdenciary_signals = (
+        "APOSENTADORIA",
+        "APOSENTADO",
+        "APOSENTADA",
+        "PENSAO",
+        "PENSIONISTA",
+        "BENEFICIO PREVIDENCIARIO",
+        "COTA PREVIDENCIARIA",
+        "PROVENTO",
+        "PROVENTOS",
+        "PROVA DE VIDA",
+        "CENSO PREVIDENCIARIO",
+        "RECADASTRAMENTO PREVIDENCIARIO",
+    )
+    return any(_contains_exact(normalized, term) for term in previdenciary_signals)
+
+
+def _is_previdenciary_death(normalized: str) -> bool:
+    return any(
+        _contains_exact(normalized, term)
+        for term in (
+            "APOSENTADO",
+            "APOSENTADA",
+            "PENSIONISTA",
+            "BENEFICIARIO",
+            "BENEFICIARIA",
+        )
+    )
+
+
+def _is_previdenciary_exclusion(normalized: str) -> bool:
+    return any(
+        _contains_exact(normalized, term)
+        for term in (
+            "APOSENTADO",
+            "APOSENTADA",
+            "PENSIONISTA",
+            "BENEFICIARIO",
+            "BENEFICIARIA",
+            "BENEFICIO PREVIDENCIARIO",
+        )
+    )
+
+
+def _is_benefit_change_event(normalized: str) -> bool:
+    """Reconhece mudança previdenciária sem confundir contratos/licitações."""
+    action = (
+        r"(?:CESSAR|CESSAD[AO]|CESSACAO|EXTINGUIR|EXTINGUE|EXTINT[AO]|EXTINCAO|"
+        r"ENCERRAR|ENCERRAD[AO]|ENCERRAMENTO|CANCELAR|CANCELAD[AO]|CANCELAMENTO|"
+        r"ANULAR|ANULAD[AO]|ANULACAO|RESTABELEC\w*|REESTABELEC\w*|"
+        r"REATIVAR|REATIVAD[AO]|"
+        r"REVISAR|REVISAO|RETIFICAR|RETIFICACAO|REAJUSTAR|REAJUSTE)"
+    )
+    target = r"(?:BENEFICIO\s+PREVIDENCIARIO|PROVENTO|COTA\s+PREVIDENCIARIA)"
+    patterns = (
+        rf"\b{action}\b.{{0,200}}\b{target}\b",
+        rf"\b{target}\b.{{0,200}}\b{action}\b",
+        r"\b(?:DETERMINA|DECLARA|RECONHECE|FORMALIZA)\b.{0,160}\bPERDA\s+DA\s+QUALIDADE\s+DE\s+BENEFICIARI[OA]\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _is_requisition_event(normalized: str) -> bool:
+    patterns = (
+        r"\bREQUISITAR\b.{0,140}\b(?:O|A)\s+SERVIDOR(?:A)?\b",
+        r"\bREQUISICAO\s+(?:DO|DA|DE)\s+SERVIDOR(?:A)?\b",
+        r"\bSERVIDOR(?:A)?\b.{0,120}\bFICA\s+REQUISITAD[OA]\b",
+        r"\bFICA\s+REQUISITAD[OA]\b",
+    )
+    return any(re.search(pattern, normalized) for pattern in patterns)
+
+
+def _is_cession_event(normalized: str) -> bool:
+    if any(
+        _contains_exact(normalized, term)
+        for term in ("CESSAO", "CEDIDO", "CEDIDA", "COLOCAR A DISPOSICAO")
+    ):
+        return True
+
+    ceder_patterns = (r"\bCEDER\b.{0,140}\b(?:O|A)\s+SERVIDOR(?:A)?\b",)
+    return any(re.search(pattern, normalized) for pattern in ceder_patterns)
 
 
 def _is_function_dispensation(normalized: str) -> bool:
@@ -260,6 +398,7 @@ def _relevant_leave_reason(normalized: str) -> str | None:
 def _movement_targets_state(normalized: str) -> bool:
     movement_actions = (
         "CESSAO",
+        "CEDER",
         "CEDIDO",
         "CEDIDA",
         "REQUISICAO",
@@ -309,8 +448,11 @@ class ClassificationService:
             "ABANDONMENT_OF_POSITION",
             "DEATH",
             "SUSPENSION",
+            "BENEFIT_SUSPENSION",
+            "BENEFICIARY_DEATH",
             "RETIREMENT",
             "PENSION",
+            "BENEFIT_CHANGE",
             "RELEVANT_LEAVE",
             "CESSION",
             "MUNICIPAL_TO_STATE",
@@ -318,6 +460,8 @@ class ClassificationService:
             "FUNCTION_DISPENSATION",
             "DESIGNATION",
             "EXCLUSION",
+            "BENEFIT_EXCLUSION",
+            "REQUISITION",
         }
     )
 
@@ -332,34 +476,35 @@ class ClassificationService:
             return "ABANDONMENT_OF_POSITION"
         if any(term in normalized for term in ["DESLIGAMENTO", "DESLIGAR", "DESLIGADO", "DESLIGADA"]):
             return "SEPARATION"
+        if _is_suspension_event(normalized):
+            if _is_previdenciary_suspension(normalized):
+                return "BENEFIT_SUSPENSION"
+            return "SUSPENSION"
         if _is_retirement_act(normalized):
             return "RETIREMENT"
         if _is_pension_event(normalized):
             return "PENSION"
         if _is_direct_death_event(normalized):
+            if _is_previdenciary_death(normalized):
+                return "BENEFICIARY_DEATH"
             return "DEATH"
         if any(term in normalized for term in ["VACANCIA", "DECLARAR VAGO", "DECLARAR VACANCIA", "CARGO VAGO", "FICA VAGO"]):
             return "VACANCY"
-        if _is_suspension_event(normalized):
-            return "SUSPENSION"
+        if _is_benefit_change_event(normalized):
+            return "BENEFIT_CHANGE"
         if _relevant_leave_reason(normalized) is not None:
             return "RELEVANT_LEAVE"
 
-        movement_actions = [
-            "CESSAO",
-            "CEDIDO",
-            "CEDIDA",
-            "REQUISICAO",
-            "REQUISITADO",
-            "REQUISITADA",
-            "A DISPOSICAO",
-            "TRANSFERENCIA",
-            "TRANSFERIDO",
-            "TRANSFERIDA",
-        ]
         municipality_signals = ["MUNICIPIO", "MUNICIPAL", "PREFEITURA"]
 
-        has_movement_action = any(_contains_exact(normalized, term) for term in movement_actions)
+        has_movement_action = (
+            _is_cession_event(normalized)
+            or _is_requisition_event(normalized)
+            or any(
+                _contains_exact(normalized, term)
+                for term in ("TRANSFERENCIA", "TRANSFERIDO", "TRANSFERIDA")
+            )
+        )
         has_state_target = _movement_targets_state(normalized)
         has_municipality_context = any(term in normalized for term in municipality_signals)
 
@@ -368,12 +513,9 @@ class ClassificationService:
         if has_movement_action and has_state_target:
             return "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT"
 
-        if any(_contains_exact(normalized, term) for term in ["REQUISICAO", "REQUISITADO", "REQUISITADA"]):
+        if _is_requisition_event(normalized):
             return "REQUISITION"
-        if any(
-            _contains_exact(normalized, term)
-            for term in ["CESSAO", "CEDIDO", "CEDIDA", "COLOCAR A DISPOSICAO", "A DISPOSICAO DE"]
-        ):
+        if _is_cession_event(normalized):
             return "CESSION"
 
         if _is_function_dispensation(normalized):
@@ -381,6 +523,8 @@ class ClassificationService:
         if _is_designation(normalized):
             return "DESIGNATION"
         if _is_exclusion_event(normalized):
+            if _is_previdenciary_exclusion(normalized):
+                return "BENEFIT_EXCLUSION"
             return "EXCLUSION"
 
         if any(term in normalized for term in ["NOMEACAO", "NOMEAR", "NOMEADO", "NOMEADA", "E NOMEADO", "E NOMEADA"]):
@@ -411,28 +555,59 @@ class ClassificationService:
         category = self.classify(text)
         normalized = _normalize_for_classification(text)
 
+        if any(
+            term in normalized
+            for term in ["NEGADA", "NEGADO", "INDEFERE", "INDEFERIR", "INDEFERIDA", "INDEFERIDO"]
+        ):
+            return category, "DENIED"
+        if (
+            any(
+                term in normalized
+                for term in [
+                    "REVERTER A APOSENTADORIA",
+                    "REVERTER APOSENTADORIA",
+                    "FICA REVERTIDA A APOSENTADORIA",
+                    "FICA REVERTIDO A APOSENTADORIA",
+                    "APOSENTADORIA REVERTIDA",
+                    "APOSENTADORIA REVERTIDO",
+                ]
+            )
+            or re.search(r"\b(?:CONCEDER|DEFERIR|AUTORIZA|DETERMINA)\b.{0,120}\bREVERSAO\s+(?:DE|DA)\s+APOSENTADORIA\b", normalized)
+        ):
+            return category, "REVERSED"
+        if any(term in normalized for term in ["ANULADA", "ANULADO", "ANULACAO"]):
+            return category, "ANNULLED"
         if any(term in normalized for term in ["REVOGADA", "REVOGADO"]):
             return category, "REVOKED"
-        if any(term in normalized for term in ["CANCELADA", "CANCELADO"]):
+        if any(term in normalized for term in ["CANCELADA", "CANCELADO", "CANCELAMENTO"]):
             return category, "CANCELLED"
-        if any(term in normalized for term in ["NEGADA", "NEGADO", "INDEFERIDA", "INDEFERIDO"]):
-            return category, "DENIED"
-        if category == "SUSPENSION" or any(
+        restoration_terms = [
+            "RESTABELECIDA",
+            "RESTABELECIDO",
+            "RESTABELECIMENTO",
+            "REESTABELECIDA",
+            "REESTABELECIDO",
+            "REESTABELECIMENTO",
+            "REATIVADA",
+            "REATIVADO",
+            "REATIVACAO",
+        ]
+        if category not in {"SUSPENSION", "BENEFIT_SUSPENSION"} and any(
+            term in normalized for term in restoration_terms
+        ):
+            return category, "RESTORED"
+        if any(term in normalized for term in ["BLOQUEADA", "BLOQUEADO", "BLOQUEIO", "BLOQUEAR"]):
+            return category, "BLOCKED"
+        if category in {"SUSPENSION", "BENEFIT_SUSPENSION"} or any(
             term in normalized for term in ["SUSPENSA", "SUSPENSO", "SUSPENSAO", "SUSPENDER"]
         ):
             return category, "SUSPENDED"
         if any(
-            term in normalized
-            for term in [
-                "RESTABELECIDA",
-                "RESTABELECIDO",
-                "RESTABELECIMENTO",
-                "REATIVADA",
-                "REATIVADO",
-                "REATIVACAO",
-            ]
+            term in normalized for term in restoration_terms
         ):
             return category, "RESTORED"
+        if any(term in normalized for term in ["RENUNCIA", "RENUNCIAR", "RENUNCIOU"]):
+            return category, "RENOUNCED"
         if any(
             term in normalized
             for term in [
@@ -456,9 +631,17 @@ class ClassificationService:
             return category, "EXTENDED"
         if any(term in normalized for term in ["ALTERADA", "ALTERADO", "MODIFICADA", "MODIFICADO"]):
             return category, "MODIFIED"
+        if any(term in normalized for term in ["REVISAO", "REVISAR", "REVISADA", "REVISADO"]):
+            return category, "REVISED"
+        if any(term in normalized for term in ["TRANSFORMAR A APOSENTADORIA", "TRANSFORMACAO DA APOSENTADORIA"]):
+            return category, "TRANSFORMED"
+        if any(term in normalized for term in ["RETIFICAR", "RETIFICACAO", "RETIFICADA", "RETIFICADO"]):
+            return category, "RECTIFIED"
+        if any(term in normalized for term in ["REAJUSTAR", "REAJUSTE", "REAJUSTADA", "REAJUSTADO"]):
+            return category, "ADJUSTED"
         if any(term in normalized for term in ["A PEDIDO", "SOLICITADA", "SOLICITADO", "REQUERIDA", "REQUERIDO", "PEDIDO DE"]):
             return category, "REQUESTED"
-        if any(term in normalized for term in ["CONCEDIDA", "CONCEDIDO", "DEFERIDA", "DEFERIDO"]):
+        if any(term in normalized for term in ["CONCEDER", "CONCEDE", "CONCEDIDA", "CONCEDIDO", "DEFERIDA", "DEFERIDO"]):
             return category, "GRANTED"
         if any(term in normalized for term in ["INFORMACAO", "INFORMATIVO"]):
             return category, "INFORMATIONAL"

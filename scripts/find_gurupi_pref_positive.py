@@ -13,6 +13,7 @@ from app.adapters.gurupi.diario import GurupiDiarioAdapter
 from app.adapters.registry import category_allowed_for_scope
 from app.parsers.pdf_parser import PDFParser
 from app.services.classification_service import ClassificationService
+from app.utils.text_normalization import normalize_text
 
 
 DEFAULT_START = "2026-08-01"
@@ -20,22 +21,36 @@ DEFAULT_END = "2026-08-11"
 SCOPE_CODE = "GURUPI_PREF"
 EVENT_TERMS = (
     "EXONERAR",
-    "EXONERAÇÃO",
+    "EXONERACAO",
     "DEMITIR",
-    "DEMISSÃO",
-    "VACÂNCIA",
+    "DEMISSAO",
     "VACANCIA",
     "DESLIGAMENTO",
     "DESLIGAR",
-    "LICENÇA-PRÊMIO",
-    "LICENÇA PRÊMIO",
-    "LICENCA-PREMIO",
-    "LICENCA PREMIO",
+    "SUSPENSAO",
+    "BLOQUEIO",
+    "ABANDONO DE CARGO",
+    "FALECIMENTO",
+    "OBITO",
+    "LICENCA",
+    "AFASTAMENTO",
     "CEDER",
-    "CESSÃO",
     "CESSAO",
-    "REQUISIÇÃO",
+    "CEDIDO",
+    "CEDIDA",
     "REQUISICAO",
+    "REQUISITAR",
+    "REQUISITADO",
+    "REQUISITADA",
+    "DISPENSAR",
+    "DISPENSADO",
+    "DISPENSADA",
+    "DESIGNAR",
+    "DESIGNADO",
+    "DESIGNADA",
+    "EXCLUIR",
+    "EXCLUIDO",
+    "EXCLUIDA",
 )
 
 
@@ -65,22 +80,21 @@ def _redact(text: str) -> str:
 
 def _event_snippets(page_text: str) -> list[str]:
     lines = [" ".join(line.split()) for line in page_text.splitlines() if line.strip()]
-    snippets: list[str] = []
-    seen: set[str] = set()
+    ranges: list[tuple[int, int]] = []
 
     for index, line in enumerate(lines):
-        upper = line.upper()
-        if not any(term in upper for term in EVENT_TERMS):
+        normalized = normalize_text(line)
+        if not any(term in normalized for term in EVENT_TERMS):
             continue
         start = max(0, index - 4)
         end = min(len(lines), index + 10)
-        snippet = "\n".join(lines[start:end])[:3000]
-        key = " ".join(snippet.upper().split())[:800]
-        if key in seen:
-            continue
-        seen.add(key)
-        snippets.append(_redact(snippet))
-    return snippets
+        if ranges and start <= ranges[-1][1]:
+            previous_start, previous_end = ranges[-1]
+            ranges[-1] = (previous_start, max(previous_end, end))
+        else:
+            ranges.append((start, end))
+
+    return [_redact("\n".join(lines[start:end])[:3000]) for start, end in ranges]
 
 
 def main() -> int:

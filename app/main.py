@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -7,13 +8,21 @@ from app.api.routes import admin, ai, gurupi_bulk, persons, publications, result
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.tls import configure_system_trust_store
+from app.database.repositories.search_repository import SearchRepository
 
 configure_logging()
 configure_system_trust_store()
 
 FRONTEND_INDEX = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 
-app = FastAPI(title="Diários Oficiais Search", version="0.1.0-beta")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    SearchRepository().recover_interrupted_searches()
+    yield
+
+
+app = FastAPI(title="Diários Oficiais Search", version="0.1.0-beta", lifespan=lifespan)
 
 app.include_router(searches.router, prefix="/api")
 app.include_router(gurupi_bulk.router, prefix="/api")

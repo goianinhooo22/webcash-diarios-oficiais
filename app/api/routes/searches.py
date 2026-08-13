@@ -2,7 +2,7 @@ from datetime import date
 import csv
 import io
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -10,6 +10,10 @@ from app.services.coverage_service import build_coverage_summary, resolve_reques
 from app.services.search_service import SearchService
 
 router = APIRouter(prefix="/searches", tags=["searches"])
+
+
+def _run_search_in_background(search_id: str) -> None:
+    SearchService().run_search(search_id)
 
 
 class PersonInput(BaseModel):
@@ -152,8 +156,8 @@ def _build_csv_content(rows: list[dict[str, object]]) -> str:
     return buffer.getvalue()
 
 
-@router.post("")
-def create_search(payload: SearchCreateRequest) -> dict[str, object]:
+@router.post("", status_code=202)
+def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTasks) -> dict[str, object]:
     if not payload.resolved_names:
         raise HTTPException(status_code=400, detail="At least one name is required")
 
@@ -168,9 +172,11 @@ def create_search(payload: SearchCreateRequest) -> dict[str, object]:
     effective_payload = payload.model_copy(update={"sources": resolved_sources})
     service = SearchService()
     try:
-        search = service.create_search(effective_payload, run_processing=True)
+        search = service.create_search(effective_payload, run_processing=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    background_tasks.add_task(_run_search_in_background, str(search.id))
 
     data = _serialize_search(search)
     data["sources"] = [_serialize_source(item) for item in service.get_search_sources(str(search.id))]
@@ -181,9 +187,9 @@ def create_search(payload: SearchCreateRequest) -> dict[str, object]:
         mode=coverage_mode,
     )
     data["message"] = (
-        "Pesquisa registrada e processada nos convênios implementados e habilitados."
+        "Pesquisa iniciada em todos os convênios implementados e habilitados."
         if payload.unknown_convenio
-        else "Pesquisa registrada e processada com as fontes habilitadas."
+        else "Pesquisa iniciada nas fontes selecionadas."
     )
     return data
 
@@ -203,6 +209,37 @@ def get_search(search_id: str) -> dict[str, object]:
     data = _serialize_search(search)
     data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
     return data
+
+
+@router.post("/{search_id}/cancel")
+def cancel_search(search_id: str) -> dict[str, object]:
+    service = SearchService()
+    if service.get_search(search_id) is None:
+        raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
+    search = service.request_cancel(search_id)
+    data = _serialize_search(search)
+    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
+    data["message"] = (
+        "Interrupção solicitada. A etapa atual será encerrada com segurança."
+        if str(getattr(search, "status", "")) == "CANCEL_REQUESTED"
+        else "A pesquisa já estava encerrada."
+    )
+    return data
+
+
+@router.delete("/{search_id}")
+def delete_search(search_id: str) -> dict[str, object]:
+    service = SearchService()
+    try:
+        deleted = service.delete_search(search_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Interrompa a pesquisa e aguarde o encerramento antes de excluí-la.",
+        ) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
+    return {"deleted": True, "search_id": search_id}
 
 
 @router.get("/{search_id}/results")

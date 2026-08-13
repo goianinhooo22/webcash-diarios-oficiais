@@ -35,6 +35,7 @@ FUNCTIONAL_CATEGORIES = frozenset(
         "SUSPENSION",
         "RELEVANT_LEAVE",
         "CESSION",
+        "REQUISITION",
         "MUNICIPAL_TO_STATE",
         "POSSIBLE_INTERGOVERNMENTAL_MOVEMENT",
         "FUNCTION_DISPENSATION",
@@ -50,9 +51,10 @@ PREVIDENCIARY_CATEGORIES = frozenset(
     {
         "RETIREMENT",
         "PENSION",
-        "DEATH",
-        "SUSPENSION",
-        "EXCLUSION",
+        "BENEFICIARY_DEATH",
+        "BENEFIT_SUSPENSION",
+        "BENEFIT_EXCLUSION",
+        "BENEFIT_CHANGE",
     }
 )
 
