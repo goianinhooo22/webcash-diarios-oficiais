@@ -9,6 +9,11 @@ Você pode iniciar uma nova pesquisa enquanto outra continua. A versão 0.2 exec
 até três pesquisas ao mesmo tempo e mantém as demais em uma fila segura. Cada
 pesquisa pode ser acompanhada ou interrompida separadamente pelo histórico.
 
+Em listas grandes, a porcentagem representa o andamento geral. A linha ao lado
+da barra mostra o nome e a edição que estão sendo processados naquele momento.
+Por isso, o percentual pode permanecer igual enquanto várias edições do mesmo
+nome são analisadas; o movimento da barra indica que o trabalho continua ativo.
+
 ## Como iniciar no Windows
 
 1. Extraia todo o conteúdo do arquivo ZIP para uma pasta.

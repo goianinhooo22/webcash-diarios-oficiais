@@ -132,13 +132,13 @@ def test_resume_preserves_completed_name_and_resets_only_pending_work() -> None:
         processed_candidates=1,
     )
     repository.update_search_source(search.id, "GURUPI_PREF", status="CANCELLED")
-    repository.update_search(search.id, status="CANCELLED", progress_percentage=50)
+    repository.update_search(search.id, status="CANCELLED", progress_percentage=60)
 
     resumed = repository.prepare_search_resume(search.id)
     resumed_tasks = repository.get_search_tasks(search.id)
 
     assert resumed.status == "PENDING"
-    assert resumed.progress_percentage == 50
+    assert resumed.progress_percentage == 60
     assert [task.status for task in resumed_tasks] == ["COMPLETED", "PENDING"]
     assert resumed_tasks[0].processed_candidates == 2
     assert resumed_tasks[1].processed_candidates == 0

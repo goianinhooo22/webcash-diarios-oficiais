@@ -1,4 +1,6 @@
 from datetime import date, datetime
+from pathlib import Path
+from threading import Event, Lock
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine
@@ -8,6 +10,110 @@ from app.adapters.registry import get_enabled_adapter_codes
 from app.database.models import Base
 from app.database.repositories.search_repository import SearchRepository
 from app.services.search_service import SearchService
+from app.services.edition_content_cache import EditionContentCache
+
+
+def test_pdf_editions_are_prefetched_in_parallel_and_reused(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    active_downloads = 0
+    maximum_active_downloads = 0
+    download_calls = 0
+    calls_lock = Lock()
+    overlap = Event()
+
+    class FakeAdapter:
+        def normalize_metadata(self, raw):
+            return dict(raw)
+
+        def download_edition(self, edition_id: str):
+            nonlocal active_downloads, maximum_active_downloads, download_calls
+            with calls_lock:
+                download_calls += 1
+                active_downloads += 1
+                maximum_active_downloads = max(maximum_active_downloads, active_downloads)
+                if active_downloads >= 2:
+                    overlap.set()
+            overlap.wait(1)
+            with calls_lock:
+                active_downloads -= 1
+            return f"%PDF-{edition_id}".encode()
+
+    monkeypatch.setattr("app.services.search_service.get_adapter", lambda _code: FakeAdapter())
+    monkeypatch.setattr(
+        "app.services.search_service.PDFParser.extract_pages",
+        lambda _self, pdf: [{"page": 1, "text": pdf.decode()}],
+    )
+    monkeypatch.setattr(
+        "app.services.search_service.settings",
+        SimpleNamespace(search_edition_workers=3),
+    )
+
+    service = SearchService(
+        repository=SimpleNamespace(),
+        edition_cache=EditionContentCache(root=tmp_path),
+    )
+    candidates = [{"edition_id": str(index)} for index in range(1, 4)]
+
+    first_errors = service._prefetch_candidate_batch(
+        source_code="TOCANTINS_SECAD",
+        physical_source_id="TOCANTINS_DOE",
+        candidates=candidates,
+    )
+    second_errors = service._prefetch_candidate_batch(
+        source_code="TOCANTINS_SECAD",
+        physical_source_id="TOCANTINS_DOE",
+        candidates=candidates,
+    )
+
+    assert first_errors == {}
+    assert second_errors == {}
+    assert maximum_active_downloads >= 2
+    assert download_calls == 3
+
+
+def test_candidate_discovery_prepares_multiple_names_in_parallel(monkeypatch) -> None:
+    active_calls = 0
+    maximum_active_calls = 0
+    calls_lock = Lock()
+    overlap = Event()
+
+    class FakeAdapter:
+        pass
+
+    def fake_discover(_adapter, name, _start_date, _end_date):
+        nonlocal active_calls, maximum_active_calls
+        with calls_lock:
+            active_calls += 1
+            maximum_active_calls = max(maximum_active_calls, active_calls)
+            if active_calls >= 2:
+                overlap.set()
+        overlap.wait(1)
+        with calls_lock:
+            active_calls -= 1
+        return [{"edition_id": name}]
+
+    monkeypatch.setattr("app.services.search_service.get_adapter", lambda _code: FakeAdapter())
+    monkeypatch.setattr("app.services.search_service.discover_candidates", fake_discover)
+    monkeypatch.setattr(
+        "app.services.search_service.settings",
+        SimpleNamespace(search_discovery_workers=3),
+    )
+
+    service = SearchService(repository=SimpleNamespace())
+    cache = {}
+    service._prepare_discovery_batch(
+        source_code="TOCANTINS_SECAD",
+        physical_source_id="TOCANTINS_DOE",
+        work_items=[(None, "ANA"), (None, "BIA"), (None, "CARLA")],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        discovery_cache=cache,
+    )
+
+    assert maximum_active_calls >= 2
+    assert len(cache) == 3
 
 
 def test_search_service_persists_search_and_persons_in_db() -> None:

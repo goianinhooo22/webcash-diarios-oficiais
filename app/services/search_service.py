@@ -1,3 +1,4 @@
+from concurrent.futures import as_completed, ThreadPoolExecutor
 from datetime import date, datetime
 import hashlib
 import re
@@ -13,11 +14,13 @@ from app.adapters.registry import (
     get_scope_info,
 )
 from app.core.exceptions import SourceStructureChangedError
+from app.core.config import settings
 from app.database.repositories.search_repository import SearchRepository
 from app.database.session import database_write_lock
 from app.parsers.pdf_parser import PDFParser
 from app.services.candidate_discovery import discover_candidates
 from app.services.classification_service import ClassificationService
+from app.services.edition_content_cache import EditionContentCache
 from app.services.found_name_extractor import extract_found_name
 from app.services.name_matching_service import NameMatchingService
 from app.utils.names import normalize_name
@@ -28,12 +31,21 @@ class _SearchCancelled(Exception):
 
 
 class SearchService:
-    def __init__(self, repository: Any | None = None, cancel_event: Any | None = None) -> None:
+    def __init__(
+        self,
+        repository: Any | None = None,
+        cancel_event: Any | None = None,
+        edition_cache: EditionContentCache | None = None,
+    ) -> None:
+        owns_repository = repository is None
         self._repository = repository or SearchRepository()
         self._cancel_event = cancel_event
         self._name_matching = NameMatchingService()
         self._classification = ClassificationService()
         self._pdf_parser = PDFParser()
+        self._edition_content_cache = edition_cache or EditionContentCache(
+            enabled=owns_repository and settings.edition_cache_enabled
+        )
 
     def close(self) -> None:
         closer = getattr(self._repository, "close", None)
@@ -381,19 +393,30 @@ class SearchService:
 
         # Cache válido apenas durante esta execução. A chave física impede que PREF e
         # PREV consultem/baixem/processem o mesmo Diário duas vezes.
-        discovery_cache: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
+        discovery_cache: dict[
+            tuple[str, str, str, str],
+            list[dict[str, object]] | Exception,
+        ] = {}
         edition_cache: dict[str, tuple[list[dict[str, object]], str]] = {}
 
         if self._cancel_requested(search.id):
             self._mark_cancelled(search.id)
             return
 
-        starting_progress = min(99, int((processed_tasks / total_tasks) * 100))
+        starting_progress = max(
+            int(getattr(search, "progress_percentage", 0) or 0),
+            self._overall_progress(
+                processed_tasks,
+                total_tasks,
+                discovery_complete=False,
+            ),
+        )
         self._repository.update_search(
             search.id,
             status="RUNNING",
             progress_percentage=starting_progress,
         )
+        progress_floor = starting_progress
 
         for source_code in sources:
             if self._cancel_requested(search.id):
@@ -425,69 +448,71 @@ class SearchService:
                 else [(None, name) for name in names]
             )
 
-            for task, name in work_items:
+            discovery_workers = max(1, settings.search_discovery_workers)
+            for batch_start in range(0, len(work_items), discovery_workers):
+                batch = work_items[batch_start : batch_start + discovery_workers]
                 if self._cancel_requested(search.id):
                     self._mark_cancelled(search.id)
                     return
 
-                if not name:
-                    task_had_failure = True
-                    task_had_success = False
-                    last_error_type = "PROCESSING_ERROR"
-                    last_error_message = "Nome da etapa de pesquisa não encontrado"
-                else:
-                    task_had_failure = False
-                    task_had_success = False
-
-                if task is not None:
+                first_task = batch[0][0] if batch else None
+                if first_task is not None:
                     task_updater(
                         search.id,
-                        str(task.person_id),
+                        str(first_task.person_id),
                         source_code,
                         status="RUNNING",
                         total_candidates=0,
                         processed_candidates=0,
                     )
 
-                discovery_key = (
-                    physical_source_id,
-                    normalize_name(name),
-                    start_date.date().isoformat(),
-                    end_date.date().isoformat(),
+                self._prepare_discovery_batch(
+                    source_code=source_code,
+                    physical_source_id=physical_source_id,
+                    work_items=batch,
+                    start_date=start_date,
+                    end_date=end_date,
+                    discovery_cache=discovery_cache,
                 )
-                try:
+
+                for task, name in batch:
+                    if self._cancel_requested(search.id):
+                        self._mark_cancelled(search.id)
+                        return
+
                     if not name:
-                        raise ValueError(last_error_message)
-                    if discovery_key not in discovery_cache:
-                        discovery_cache[discovery_key] = discover_candidates(adapter, name, start_date, end_date)
-                    raw_results = discovery_cache[discovery_key]
-                    task_had_success = True
+                        task_had_failure = True
+                        task_had_success = False
+                        last_error_type = "PROCESSING_ERROR"
+                        last_error_message = "Nome da etapa de pesquisa não encontrado"
+                    else:
+                        task_had_failure = False
+                        task_had_success = False
 
-                    candidate_count = max(1, len(raw_results))
-                    for candidate_index, raw_result in enumerate(raw_results, start=1):
-                        if self._cancel_requested(search.id):
-                            self._mark_cancelled(search.id)
-                            return
+                    if task is not None:
+                        task_updater(
+                            search.id,
+                            str(task.person_id),
+                            source_code,
+                            status="RUNNING",
+                            total_candidates=0,
+                            processed_candidates=0,
+                        )
 
-                        external_id = str(raw_result.get("edition_id") or "")
-                        if external_id:
-                            edition_keys.add(f"{physical_source_id}:{external_id}")
-                        try:
-                            total_results += self._process_candidate(
-                                search_id=search.id,
-                                person_name=name,
-                                source_code=source_code,
-                                adapter=adapter,
-                                raw_result=raw_result,
-                                edition_cache=edition_cache,
-                            )
-                        except _SearchCancelled:
-                            self._mark_cancelled(search.id)
-                            return
-                        except Exception as exc:
-                            task_had_failure = True
-                            last_error_type = self._classify_error(exc)
-                            last_error_message = str(exc)
+                    discovery_key = self._discovery_key(
+                        physical_source_id,
+                        name,
+                        start_date,
+                        end_date,
+                    )
+                    try:
+                        if not name:
+                            raise ValueError(last_error_message)
+                        discovered = discovery_cache[discovery_key]
+                        if isinstance(discovered, Exception):
+                            raise discovered
+                        raw_results = discovered
+                        task_had_success = True
 
                         if task is not None:
                             task_updater(
@@ -495,50 +520,125 @@ class SearchService:
                                 str(task.person_id),
                                 source_code,
                                 status="RUNNING",
-                                error_type=last_error_type if task_had_failure else None,
-                                error_message=last_error_message if task_had_failure else None,
                                 total_candidates=len(raw_results),
-                                processed_candidates=candidate_index,
+                                processed_candidates=0,
                             )
-
-                        partial_progress = int(
-                            ((processed_tasks + (candidate_index / candidate_count)) / total_tasks) * 100
-                        )
                         self._repository.update_search(
                             search.id,
                             status="RUNNING",
-                            total_editions=max(initial_total_editions, len(edition_keys)),
-                            total_results=total_results,
-                            progress_percentage=min(99, partial_progress),
+                            progress_percentage=max(
+                                progress_floor,
+                                self._overall_progress(
+                                    processed_tasks,
+                                    total_tasks,
+                                    discovery_complete=True,
+                                ),
+                            ),
                         )
-                except Exception as exc:
-                    task_had_failure = True
-                    last_error_type = self._classify_error(exc)
-                    last_error_message = str(exc)
 
-                if task_had_success:
-                    source_successes += 1
-                if task_had_failure:
-                    source_failures += 1
+                        candidate_count = max(1, len(raw_results))
+                        edition_workers = max(1, settings.search_edition_workers)
+                        for candidate_start in range(0, len(raw_results), edition_workers):
+                            candidate_batch = raw_results[
+                                candidate_start : candidate_start + edition_workers
+                            ]
+                            prefetch_errors = self._prefetch_candidate_batch(
+                                source_code=source_code,
+                                physical_source_id=physical_source_id,
+                                candidates=candidate_batch,
+                            )
 
-                if task is not None:
-                    task_updater(
+                            for batch_index, raw_result in enumerate(candidate_batch, start=1):
+                                candidate_index = candidate_start + batch_index
+                                if self._cancel_requested(search.id):
+                                    self._mark_cancelled(search.id)
+                                    return
+
+                                external_id = str(raw_result.get("edition_id") or "")
+                                if external_id:
+                                    edition_keys.add(f"{physical_source_id}:{external_id}")
+                                try:
+                                    if external_id in prefetch_errors:
+                                        raise prefetch_errors[external_id]
+                                    total_results += self._process_candidate(
+                                        search_id=search.id,
+                                        person_name=name,
+                                        source_code=source_code,
+                                        adapter=adapter,
+                                        raw_result=raw_result,
+                                        edition_cache=edition_cache,
+                                    )
+                                except _SearchCancelled:
+                                    self._mark_cancelled(search.id)
+                                    return
+                                except Exception as exc:
+                                    task_had_failure = True
+                                    last_error_type = self._classify_error(exc)
+                                    last_error_message = str(exc)
+
+                                if task is not None:
+                                    task_updater(
+                                        search.id,
+                                        str(task.person_id),
+                                        source_code,
+                                        status="RUNNING",
+                                        error_type=last_error_type if task_had_failure else None,
+                                        error_message=last_error_message if task_had_failure else None,
+                                        total_candidates=len(raw_results),
+                                        processed_candidates=candidate_index,
+                                    )
+
+                                self._repository.update_search(
+                                    search.id,
+                                    status="RUNNING",
+                                    total_editions=max(initial_total_editions, len(edition_keys)),
+                                    total_results=total_results,
+                                    progress_percentage=max(
+                                        progress_floor,
+                                        self._overall_progress(
+                                            processed_tasks,
+                                            total_tasks,
+                                            discovery_complete=True,
+                                            candidate_index=candidate_index,
+                                            candidate_count=candidate_count,
+                                        ),
+                                    ),
+                                )
+                    except Exception as exc:
+                        task_had_failure = True
+                        last_error_type = self._classify_error(exc)
+                        last_error_message = str(exc)
+
+                    if task_had_success:
+                        source_successes += 1
+                    if task_had_failure:
+                        source_failures += 1
+
+                    if task is not None:
+                        task_updater(
+                            search.id,
+                            str(task.person_id),
+                            source_code,
+                            status="FAILED" if task_had_failure else "COMPLETED",
+                            error_type=last_error_type if task_had_failure else None,
+                            error_message=last_error_message if task_had_failure else None,
+                        )
+
+                    processed_tasks += 1
+                    self._repository.update_search(
                         search.id,
-                        str(task.person_id),
-                        source_code,
-                        status="FAILED" if task_had_failure else "COMPLETED",
-                        error_type=last_error_type if task_had_failure else None,
-                        error_message=last_error_message if task_had_failure else None,
+                        status="RUNNING",
+                        total_editions=max(initial_total_editions, len(edition_keys)),
+                        total_results=total_results,
+                        progress_percentage=max(
+                            progress_floor,
+                            self._overall_progress(
+                                processed_tasks,
+                                total_tasks,
+                                discovery_complete=True,
+                            ),
+                        ),
                     )
-
-                processed_tasks += 1
-                self._repository.update_search(
-                    search.id,
-                    status="RUNNING",
-                    total_editions=max(initial_total_editions, len(edition_keys)),
-                    total_results=total_results,
-                    progress_percentage=min(99, int((processed_tasks / total_tasks) * 100)),
-                )
 
             if task_tracking and source_tasks:
                 refreshed_tasks = [
@@ -596,6 +696,155 @@ class SearchService:
             total_results=total_results,
             progress_percentage=100,
         )
+
+    def _prefetch_candidate_batch(
+        self,
+        *,
+        source_code: str,
+        physical_source_id: str,
+        candidates: list[dict[str, object]],
+    ) -> dict[str, Exception]:
+        if not self._edition_content_cache.enabled or len(candidates) < 2:
+            return {}
+
+        unique_candidates: dict[str, dict[str, object]] = {}
+        metadata_adapter = get_adapter(source_code)
+        for candidate in candidates:
+            metadata = metadata_adapter.normalize_metadata(candidate)
+            external_id = str(metadata.get("edition_id") or "").strip()
+            if external_id:
+                unique_candidates.setdefault(external_id, candidate)
+
+        def prefetch(external_id: str) -> None:
+            adapter = get_adapter(source_code)
+
+            def download_and_extract() -> tuple[list[dict[str, Any]], str]:
+                pdf_bytes = adapter.download_edition(external_id)
+                if self._cancel_event is not None and self._cancel_event.is_set():
+                    raise _SearchCancelled
+                pages = PDFParser().extract_pages(pdf_bytes)
+                return pages, hashlib.sha256(pdf_bytes).hexdigest()
+
+            self._edition_content_cache.get_or_create(
+                physical_source_id,
+                external_id,
+                download_and_extract,
+            )
+
+        errors: dict[str, Exception] = {}
+        max_workers = min(
+            max(1, settings.search_edition_workers),
+            len(unique_candidates),
+        )
+        if max_workers <= 1:
+            return errors
+
+        with ThreadPoolExecutor(
+            max_workers=max_workers,
+            thread_name_prefix="webcash-edition",
+        ) as executor:
+            futures = {
+                executor.submit(prefetch, external_id): external_id
+                for external_id in unique_candidates
+            }
+            for future in as_completed(futures):
+                external_id = futures[future]
+                try:
+                    future.result()
+                except Exception as exc:
+                    errors[external_id] = exc
+        return errors
+
+    def _prepare_discovery_batch(
+        self,
+        *,
+        source_code: str,
+        physical_source_id: str,
+        work_items: list[tuple[Any | None, str]],
+        start_date: datetime,
+        end_date: datetime,
+        discovery_cache: dict[
+            tuple[str, str, str, str],
+            list[dict[str, object]] | Exception,
+        ],
+    ) -> None:
+        missing: dict[tuple[str, str, str, str], str] = {}
+        for _task, name in work_items:
+            key = self._discovery_key(physical_source_id, name, start_date, end_date)
+            if key in discovery_cache:
+                continue
+            if not name:
+                discovery_cache[key] = ValueError("Nome da etapa de pesquisa não encontrado")
+                continue
+            missing[key] = name
+
+        if not missing:
+            return
+
+        def discover(name: str) -> list[dict[str, object]]:
+            adapter = get_adapter(source_code)
+            return discover_candidates(adapter, name, start_date, end_date)
+
+        max_workers = min(max(1, settings.search_discovery_workers), len(missing))
+        if max_workers == 1:
+            for key, name in missing.items():
+                try:
+                    discovery_cache[key] = discover(name)
+                except Exception as exc:
+                    discovery_cache[key] = exc
+            return
+
+        with ThreadPoolExecutor(
+            max_workers=max_workers,
+            thread_name_prefix="webcash-discovery",
+        ) as executor:
+            futures = {
+                executor.submit(discover, name): key
+                for key, name in missing.items()
+            }
+            for future in as_completed(futures):
+                key = futures[future]
+                try:
+                    discovery_cache[key] = future.result()
+                except Exception as exc:
+                    discovery_cache[key] = exc
+
+    @staticmethod
+    def _discovery_key(
+        physical_source_id: str,
+        name: str,
+        start_date: datetime,
+        end_date: datetime,
+    ) -> tuple[str, str, str, str]:
+        return (
+            physical_source_id,
+            normalize_name(name),
+            start_date.date().isoformat(),
+            end_date.date().isoformat(),
+        )
+
+    @staticmethod
+    def _overall_progress(
+        processed_tasks: int,
+        total_tasks: int,
+        *,
+        discovery_complete: bool,
+        candidate_index: int = 0,
+        candidate_count: int = 0,
+    ) -> int:
+        safe_total = max(1, total_tasks)
+        candidate_fraction = (
+            min(1.0, candidate_index / max(1, candidate_count))
+            if candidate_count > 0
+            else 0.0
+        )
+        completed_fraction = min(
+            1.0,
+            (processed_tasks + candidate_fraction) / safe_total,
+        )
+        if discovery_complete:
+            return min(95, max(5, int(5 + (completed_fraction * 90))))
+        return min(94, max(2, int(2 + (completed_fraction * 93))))
 
     def _cancel_requested(self, search_id: str) -> bool:
         if self._cancel_event is not None and self._cancel_event.is_set():
@@ -661,15 +910,23 @@ class SearchService:
 
         cache_key = edition.id
         if cache_key not in edition_cache:
-            pdf_bytes = adapter.download_edition(str(external_edition_id))
-            if self._cancel_requested(search_id):
-                raise _SearchCancelled
-            pages = self._pdf_parser.extract_pages(pdf_bytes)
-            if self._cancel_requested(search_id):
-                raise _SearchCancelled
+            def download_and_extract() -> tuple[list[dict[str, Any]], str]:
+                pdf_bytes = adapter.download_edition(str(external_edition_id))
+                if self._cancel_requested(search_id):
+                    raise _SearchCancelled
+                extracted_pages = self._pdf_parser.extract_pages(pdf_bytes)
+                if self._cancel_requested(search_id):
+                    raise _SearchCancelled
+                return extracted_pages, hashlib.sha256(pdf_bytes).hexdigest()
+
+            pages, file_hash, _cache_hit = self._edition_content_cache.get_or_create(
+                physical_source_id,
+                str(external_edition_id),
+                download_and_extract,
+            )
             if not any(str(page.get("text") or "").strip() for page in pages):
                 raise ValueError("OCR_REQUIRED")
-            edition_cache[cache_key] = (pages, hashlib.sha256(pdf_bytes).hexdigest())
+            edition_cache[cache_key] = (pages, file_hash)
 
         pages, file_hash = edition_cache[cache_key]
         saved_count = 0

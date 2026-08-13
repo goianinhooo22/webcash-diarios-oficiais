@@ -48,6 +48,9 @@ Os demais convênios serão adicionados gradualmente em versões futuras.
 - interrupção isolada por pesquisa e encerramento garantido do trabalho em fila;
 - banco local preparado para consultas e gravações concorrentes durante os downloads;
 - avisos de atualização sem repetição contínua no canto da tela;
+- preparação paralela e limitada de nomes e PDFs para listas grandes;
+- reaproveitamento local do texto de edições já processadas;
+- progresso detalhado por nome e edição, com barra animada durante o trabalho;
 - correção da identificação do nome do servidor nos cartões de resultado;
 - proteção contra cabeçalhos como `NOME` ao colar ou importar listas;
 - tratamento de pesquisas que estavam em andamento quando o aplicativo foi fechado;

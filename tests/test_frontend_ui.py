@@ -34,6 +34,7 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/resume" in content
     assert 'method: "DELETE"' in content
     assert "monitorSearch" in content
+    assert "search.progress_detail" in content
     assert "notifyError = true" in content
     assert "pesquisa continua protegida em segundo plano" in content
     assert "resumeCurrentSearch" in content

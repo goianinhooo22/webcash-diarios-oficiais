@@ -29,6 +29,9 @@ class Settings:
     store_original_pdf: bool = os.getenv("STORE_ORIGINAL_PDF", "true").lower() == "true"
     adapter_timeout_seconds: int = int(os.getenv("ADAPTER_TIMEOUT_SECONDS", "20"))
     search_max_workers: int = int(os.getenv("SEARCH_MAX_WORKERS", "3"))
+    search_discovery_workers: int = int(os.getenv("SEARCH_DISCOVERY_WORKERS", "3"))
+    search_edition_workers: int = int(os.getenv("SEARCH_EDITION_WORKERS", "3"))
+    edition_cache_enabled: bool = os.getenv("EDITION_CACHE_ENABLED", "true").lower() == "true"
     sqlite_busy_timeout_seconds: int = int(os.getenv("SQLITE_BUSY_TIMEOUT_SECONDS", "30"))
     enabled_source_codes: list[str] = field(default_factory=lambda: _parse_source_codes(os.getenv("DIARY_SOURCE_CODES")))
 

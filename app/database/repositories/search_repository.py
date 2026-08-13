@@ -503,7 +503,10 @@ class SearchRepository:
         if search is None:
             self._session.rollback()
             raise ValueError("Pesquisa não encontrada")
-        search.progress_percentage = int((completed_tasks / max(1, total_tasks)) * 100)
+        search.progress_percentage = max(
+            int(search.progress_percentage or 0),
+            int((completed_tasks / max(1, total_tasks)) * 100),
+        )
         search.total_results = (
             self._session.query(SearchResult)
             .filter(SearchResult.search_id == search_id)

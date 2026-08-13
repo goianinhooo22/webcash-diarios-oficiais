@@ -729,11 +729,31 @@
       }
 
       .progress-bar {
+        position: relative;
+        overflow: hidden;
         width: 0;
         height: 100%;
         border-radius: inherit;
         background: linear-gradient(90deg, var(--blue-500), #32a0ee);
         transition: width 240ms ease;
+      }
+
+      .progress-bar.is-active::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        width: 42%;
+        background: linear-gradient(90deg, transparent, rgb(255 255 255 / 55%), transparent);
+        animation: progress-alive 1.35s ease-in-out infinite;
+      }
+
+      @keyframes progress-alive {
+        from { transform: translateX(-130%); }
+        to { transform: translateX(340%); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .progress-bar.is-active::after { animation: none; }
       }
 
       .summary-grid {
@@ -1538,9 +1558,10 @@
         const progress = Math.max(0, Math.min(100, Number(search.progress_percentage) || 0));
         const active = isSearchActive(status);
 
-        elements.progressStatus.textContent = searchStatusLabels[status] || status;
+        elements.progressStatus.textContent = search.progress_detail || searchStatusLabels[status] || status;
         elements.progressValue.textContent = `${progress}%`;
         elements.progressBar.style.width = `${progress}%`;
+        elements.progressBar.classList.toggle("is-active", active);
         elements.progressTrack.setAttribute("aria-valuenow", String(progress));
         const resumable = search.can_resume ?? canResumeSearch(status);
         elements.resumeSearch.hidden = active || !resumable;

@@ -4,6 +4,28 @@ from types import SimpleNamespace
 from app.api.routes import searches
 
 
+def test_running_search_explains_current_name_and_edition() -> None:
+    search = SimpleNamespace(
+        id="search-progress-test",
+        status="RUNNING",
+        total_sources=1,
+        total_editions=14,
+        total_results=2,
+        progress_percentage=16,
+        tasks=[
+            SimpleNamespace(status="COMPLETED", total_candidates=2, processed_candidates=2),
+            SimpleNamespace(status="RUNNING", total_candidates=14, processed_candidates=4),
+            SimpleNamespace(status="PENDING", total_candidates=0, processed_candidates=0),
+        ],
+    )
+
+    response = searches._serialize_search(search)
+
+    assert response["completed_tasks"] == 1
+    assert response["total_tasks"] == 3
+    assert response["progress_detail"] == "Analisando nome 2 de 3 · edição 5 de 14"
+
+
 def test_resume_route_queues_background_processing_and_preserves_search_id(monkeypatch) -> None:
     search = SimpleNamespace(
         id="search-resume-test",
