@@ -1,209 +1,112 @@
-# Sistema de Pesquisa Inteligente em Diários Oficiais
+# WebCash — Pesquisa em Diários Oficiais
 
-Sistema Python/FastAPI para pesquisar servidores em Diários Oficiais, preservar evidências e classificar atos administrativos relevantes.
+O WebCash é um aplicativo local para pesquisar nomes de servidores em Diários
+Oficiais, localizar atos administrativos relevantes e guardar a evidência encontrada
+para conferência.
 
-Versão atual: **0.1 Beta Test**. O aplicativo é executado localmente e não exige login ou senha.
+Versão atual: **0.2 Beta Test**.
 
-Nesta fase, o foco é validar o MVP do Diário Oficial de Palmas antes de adicionar novas fontes.
+O aplicativo funciona no próprio computador, sem login e sem senha. Os dados das
+pesquisas permanecem armazenados localmente.
 
-## Estrutura
+## O que esta versão faz
 
-- `app/`: FastAPI, serviços, adapters, banco, parsers e utilidades
-- `alembic/`: migrations do banco
-- `docs/`: arquitetura e auditoria das fontes
-- `tests/`: testes unitários, integração e fixtures
-- `scripts/`: diagnóstico, inicialização e testes locais
+- pesquisa um ou vários nomes no mesmo atendimento;
+- permite escolher o período e os convênios que serão consultados;
+- acompanha automaticamente o andamento de cada fonte;
+- permite interromper e excluir pesquisas;
+- aceita repetir a mesma pesquisa sem conflito;
+- mostra o nome pesquisado e, quando necessário, o nome identificado no Diário;
+- exibe órgão, tipo de ato, data, página, trecho e link da publicação oficial;
+- permite revisar resultados e exportar relatório em CSV;
+- mantém um histórico local das pesquisas realizadas;
+- separa eventos funcionais de eventos previdenciários para reduzir falsos positivos.
 
-## Fonte disponível
+## Convênios disponíveis na Beta 0.2
 
-Atualmente:
+- Prefeitura de Palmas;
+- PreviPalmas;
+- Estado do Tocantins — SECAD;
+- Igeprev Tocantins;
+- Prefeitura de Araguaína;
+- IMPAR Araguaína;
+- Prefeitura de Gurupi;
+- GurupiPrev.
 
-- `PALMAS_PREF` — Diário Oficial da Prefeitura de Palmas
+Os demais convênios serão adicionados gradualmente em versões futuras.
 
-O adapter usa a busca pública oficial do portal e, quando encontra uma edição candidata, baixa o PDF, extrai o texto com PyMuPDF, procura o nome no conteúdo e salva evidência somente quando a ocorrência é realmente localizada.
+## Melhorias da versão 0.2
 
-## Executar localmente no Windows
+- progresso atualizado continuamente durante a pesquisa;
+- botão para parar uma pesquisa em andamento;
+- botão para excluir pesquisas e seus resultados;
+- correção da falha ao realizar duas pesquisas iguais;
+- processamento em segundo plano, sem travar a tela;
+- correção da identificação do nome do servidor nos cartões de resultado;
+- proteção contra cabeçalhos como `NOME` ao colar ou importar listas;
+- tratamento de pesquisas que estavam em andamento quando o aplicativo foi fechado;
+- ampliação e refinamento das palavras-chave e das regras de contexto;
+- maior precisão na identificação de atos do GurupiPrev;
+- distinção mais segura entre atos funcionais e atos previdenciários.
 
-### Inicialização automática para o usuário
+As notas completas estão em [`docs/releases/v0.2.0-beta.md`](docs/releases/v0.2.0-beta.md).
 
-No Windows, dê dois cliques em:
+## Como instalar no Windows
 
-```text
-iniciar_webcash.bat
-```
+1. Baixe o arquivo ZIP na [página de versões do GitHub](https://github.com/goianinhooo22/webcash-diarios-oficiais/releases).
+2. Extraia todo o conteúdo do ZIP para uma pasta.
+3. Dê dois cliques em `iniciar_webcash.bat`.
+4. Aguarde a preparação e a abertura automática do navegador.
 
-Na primeira execução, o inicializador localiza o Python, cria o ambiente isolado,
-baixa as dependências, prepara o banco e abre o aplicativo no navegador. Nas execuções
-seguintes, as dependências só são atualizadas quando o arquivo `requirements.txt` mudar.
+Na primeira execução, o inicializador:
 
-Para encerrar o aplicativo, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
+- localiza o Python 3 instalado;
+- cria um ambiente isolado para o WebCash;
+- baixa todas as dependências necessárias;
+- prepara o banco de dados local;
+- inicia o sistema em `http://127.0.0.1:8000/`.
 
-### Inicialização manual para desenvolvimento
+Nas próximas execuções, as dependências só serão atualizadas quando necessário.
+O computador precisa ter Python 3 e acesso à internet na primeira preparação.
 
-### 1. Entrar na branch de desenvolvimento
+Para encerrar o aplicativo, pressione `Ctrl+C` na janela do WebCash ou feche essa
+janela.
 
-```powershell
-git fetch origin
-git checkout agent/palmas-mvp-fixes
-git pull
-```
+## Como usar
 
-### 2. Criar e ativar o ambiente virtual
+1. Informe ou cole os nomes que deseja pesquisar.
+2. Escolha a data inicial e a data final.
+3. Marque os convênios desejados.
+4. Inicie a pesquisa e acompanhe o progresso na própria tela.
+5. Confira as evidências encontradas antes de confirmar ou rejeitar um resultado.
+6. Exporte o relatório em CSV quando precisar compartilhar a análise.
+
+O WebCash é uma ferramenta de apoio à pesquisa. Todo resultado deve ser conferido
+na publicação oficial indicada no cartão de evidência.
+
+## Para desenvolvimento
+
+Requisitos: Python 3 e Git.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
-
-Se o PowerShell bloquear a ativação por política de execução, abra um terminal com política adequada para a sessão ou utilize o Python do ambiente virtual diretamente.
-
-### 3. Instalar as dependências
-
-```powershell
-python -m pip install --upgrade pip
-pip install -r requirements-dev.txt
-```
-
-### 4. Preparar o arquivo de ambiente
-
-Se ainda não existir `.env`:
-
-```powershell
+python -m pip install -r requirements-dev.txt
 Copy-Item .env.example .env
-```
-
-O padrão local utiliza SQLite em `diarios.db`.
-
-### 5. Inicializar o banco
-
-```powershell
 python scripts/init_db.py
-```
-
-O schema é administrado pelo Alembic. O FastAPI não cria tabelas silenciosamente no startup.
-
-#### Se aparecer aviso de banco antigo
-
-Versões iniciais do projeto podiam criar `diarios.db` usando `create_all()` sem registrar migrations.
-
-Se `scripts/init_db.py` informar que encontrou um banco legado e você não precisa preservar os dados de desenvolvimento:
-
-```powershell
-Remove-Item .\diarios.db
-python scripts/init_db.py
-```
-
-Se houver algo importante nesse banco, faça backup antes de removê-lo.
-
-### 6. Rodar o smoke test local
-
-```powershell
-python scripts/manual_smoke_test.py
-```
-
-O resultado esperado é terminar com:
-
-```text
-LOCAL_SMOKE_TEST: PASS
-```
-
-### 7. Rodar os testes unitários
-
-```powershell
 pytest -m "not integration" -q
-```
-
-### 8. Testar a conexão com Palmas
-
-Esse teste acessa o portal real:
-
-```powershell
-python scripts/test_source.py
-```
-
-### 9. Subir a API
-
-```powershell
 uvicorn app.main:app --reload
 ```
 
-Health check:
+Documentação técnica:
 
-```text
-http://127.0.0.1:8000/api/health
-```
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- [`docs/DATABASE.md`](docs/DATABASE.md)
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- [`docs/SOURCE_AUDIT.md`](docs/SOURCE_AUDIT.md)
 
-Interface do aplicativo:
+## Situação do projeto
 
-```text
-http://127.0.0.1:8000/
-```
-
-A interface permite informar nomes, período e convênios, acompanhar a pesquisa,
-consultar as evidências encontradas, revisar resultados e exportar o relatório em CSV.
-
-Swagger para testes manuais:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-## Primeiro teste manual pela Swagger
-
-Abra `POST /api/searches` e envie algo neste formato:
-
-```json
-{
-  "names": ["NOME COMPLETO DO SERVIDOR"],
-  "start_date": "2026-01-01",
-  "end_date": "2026-08-11",
-  "sources": ["PALMAS_PREF"]
-}
-```
-
-A resposta da pesquisa informa:
-
-- `status` geral;
-- progresso;
-- total de edições candidatas;
-- total de resultados confirmados;
-- estado de cada fonte;
-- `error_type` e `error_message` quando houver falha técnica.
-
-Depois consulte:
-
-- `GET /api/searches/{search_id}`
-- `GET /api/searches/{search_id}/results`
-- `GET /api/results/{result_id}`
-- `POST /api/results/{result_id}/review`
-
-Status de revisão aceitos:
-
-- `PENDING_REVIEW`
-- `CONFIRMED`
-- `FALSE_POSITIVE`
-- `IGNORED`
-
-## Regra de confiabilidade
-
-`ZERO_RESULTS` não é a mesma coisa que falha da fonte.
-
-Uma pesquisa sem ocorrências, mas processada normalmente, pode terminar como `COMPLETED` com `total_results = 0`.
-
-Problemas como timeout, mudança da estrutura do portal, PDF sem texto extraível ou erro de conexão são registrados separadamente na fonte e podem levar a `PARTIAL` ou `FAILED`.
-
-## IA
-
-A integração com IA continua opcional e está desativada nesta fase. O MVP deve funcionar sem IA.
-
-## Próximas etapas
-
-Antes de adicionar outro município ou órgão:
-
-1. executar os testes locais;
-2. validar Palmas manualmente;
-3. corrigir qualquer falha de runtime encontrada;
-4. validar um caso com resultado real e um caso sem resultado;
-5. só então avançar para autenticação ADMIN/ANALYST e novos adapters.
-
-Mais detalhes em `docs/SOURCE_AUDIT.md` e `docs/ARCHITECTURE.md`.
+A versão 0.2 continua sendo uma versão Beta para testes. O foco atual é tornar a
+pesquisa mais confiável e o aplicativo mais fácil de usar, mantendo as versões já
+publicadas no GitHub para histórico e retorno seguro.

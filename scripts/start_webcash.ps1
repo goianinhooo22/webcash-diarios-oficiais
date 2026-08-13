@@ -66,7 +66,7 @@ function Invoke-SystemPython {
 }
 
 Write-Host "==================================================" -ForegroundColor DarkCyan
-Write-Host "         WebCash 0.1 Beta Test" -ForegroundColor White
+Write-Host "         WebCash 0.2 Beta Test" -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor DarkCyan
 
 try {

@@ -32,11 +32,11 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/cancel" in content
     assert 'method: "DELETE"' in content
     assert "monitorSearch" in content
-    assert "0.1 Beta Test" in content
+    assert "0.2 Beta Test" in content
 
 
-def test_application_is_identified_as_beta_01() -> None:
-    assert app.version == "0.1.0-beta"
+def test_application_is_identified_as_beta_02() -> None:
+    assert app.version == "0.2.0-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:
