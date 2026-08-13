@@ -1,4 +1,7 @@
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 
 from app.api.routes import admin, ai, gurupi_bulk, persons, publications, results, searches, sources
 from app.core.config import settings
@@ -8,7 +11,9 @@ from app.core.tls import configure_system_trust_store
 configure_logging()
 configure_system_trust_store()
 
-app = FastAPI(title="Diários Oficiais Search", version="0.2.1")
+FRONTEND_INDEX = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
+
+app = FastAPI(title="Diários Oficiais Search", version="0.1.0-beta")
 
 app.include_router(searches.router, prefix="/api")
 app.include_router(gurupi_bulk.router, prefix="/api")
@@ -18,6 +23,11 @@ app.include_router(publications.router, prefix="/api")
 app.include_router(results.router, prefix="/api")
 app.include_router(ai.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")
+
+
+@app.get("/", include_in_schema=False)
+def application_ui() -> FileResponse:
+    return FileResponse(FRONTEND_INDEX)
 
 
 @app.get("/api/health")

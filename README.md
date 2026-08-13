@@ -2,6 +2,8 @@
 
 Sistema Python/FastAPI para pesquisar servidores em Diários Oficiais, preservar evidências e classificar atos administrativos relevantes.
 
+Versão atual: **0.1 Beta Test**. O aplicativo é executado localmente e não exige login ou senha.
+
 Nesta fase, o foco é validar o MVP do Diário Oficial de Palmas antes de adicionar novas fontes.
 
 ## Estrutura
@@ -21,6 +23,22 @@ Atualmente:
 O adapter usa a busca pública oficial do portal e, quando encontra uma edição candidata, baixa o PDF, extrai o texto com PyMuPDF, procura o nome no conteúdo e salva evidência somente quando a ocorrência é realmente localizada.
 
 ## Executar localmente no Windows
+
+### Inicialização automática para o usuário
+
+No Windows, dê dois cliques em:
+
+```text
+iniciar_webcash.bat
+```
+
+Na primeira execução, o inicializador localiza o Python, cria o ambiente isolado,
+baixa as dependências, prepara o banco e abre o aplicativo no navegador. Nas execuções
+seguintes, as dependências só são atualizadas quando o arquivo `requirements.txt` mudar.
+
+Para encerrar o aplicativo, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
+
+### Inicialização manual para desenvolvimento
 
 ### 1. Entrar na branch de desenvolvimento
 
@@ -114,6 +132,15 @@ Health check:
 ```text
 http://127.0.0.1:8000/api/health
 ```
+
+Interface do aplicativo:
+
+```text
+http://127.0.0.1:8000/
+```
+
+A interface permite informar nomes, período e convênios, acompanhar a pesquisa,
+consultar as evidências encontradas, revisar resultados e exportar o relatório em CSV.
 
 Swagger para testes manuais:
 
