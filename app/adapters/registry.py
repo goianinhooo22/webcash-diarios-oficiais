@@ -114,6 +114,14 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         adapter_class=GurupiDiarioAdapter,
         relevant_categories=FUNCTIONAL_CATEGORIES,
     ),
+    "GURUPI_PREV": SearchScope(
+        code="GURUPI_PREV",
+        name="GURUPIPREV - Instituto de Previdência Social do Município de Gurupi",
+        entity_type="PREV",
+        physical_source_id="GURUPI_DIARIO",
+        adapter_class=GurupiDiarioAdapter,
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
 }
 
 SOURCE_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {

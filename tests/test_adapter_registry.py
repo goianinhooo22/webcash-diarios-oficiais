@@ -7,7 +7,7 @@ from app.adapters.registry import (
 )
 
 
-def test_registered_scopes_include_palmas_tocantins_and_araguaina_scopes() -> None:
+def test_registered_scopes_include_implemented_city_and_state_scopes() -> None:
     codes = set(get_registered_scope_codes())
 
     assert "PALMAS_PREF" in codes
@@ -16,6 +16,8 @@ def test_registered_scopes_include_palmas_tocantins_and_araguaina_scopes() -> No
     assert "TOCANTINS_IGEPREV" in codes
     assert "ARAGUAINA_PREF" in codes
     assert "ARAGUAINA_PREV" in codes
+    assert "GURUPI_PREF" in codes
+    assert "GURUPI_PREV" in codes
 
 
 def test_palmas_scopes_share_same_physical_diary() -> None:
@@ -46,6 +48,16 @@ def test_araguaina_scopes_share_same_physical_diary() -> None:
     prev = get_scope_info("ARAGUAINA_PREV")
     assert pref["physical_source_id"] == "ARAGUAINA_DIARIO"
     assert prev["physical_source_id"] == "ARAGUAINA_DIARIO"
+
+
+def test_gurupi_scopes_share_same_physical_diary() -> None:
+    assert get_physical_source_id("GURUPI_PREF") == "GURUPI_DIARIO"
+    assert get_physical_source_id("GURUPI_PREV") == "GURUPI_DIARIO"
+
+    pref = get_scope_info("GURUPI_PREF")
+    prev = get_scope_info("GURUPI_PREV")
+    assert pref["physical_source_id"] == "GURUPI_DIARIO"
+    assert prev["physical_source_id"] == "GURUPI_DIARIO"
 
 
 def test_get_adapter_returns_correct_physical_diary_adapter() -> None:
@@ -79,3 +91,9 @@ def test_scope_category_filter_separates_functional_and_previdenciary_events() -
     assert category_allowed_for_scope("ARAGUAINA_PREV", "RETIREMENT") is True
     assert category_allowed_for_scope("ARAGUAINA_PREV", "PENSION") is True
     assert category_allowed_for_scope("ARAGUAINA_PREV", "EXONERATION") is False
+
+    assert category_allowed_for_scope("GURUPI_PREF", "EXONERATION") is True
+    assert category_allowed_for_scope("GURUPI_PREF", "RETIREMENT") is False
+    assert category_allowed_for_scope("GURUPI_PREV", "RETIREMENT") is True
+    assert category_allowed_for_scope("GURUPI_PREV", "PENSION") is True
+    assert category_allowed_for_scope("GURUPI_PREV", "EXONERATION") is False
