@@ -1,5 +1,6 @@
 from datetime import date, datetime
 import hashlib
+import re
 from typing import Any
 
 import requests
@@ -91,6 +92,19 @@ class SearchService:
             if self._cancel_requested(search_id):
                 self._mark_cancelled(search_id)
             else:
+                task_getter = getattr(self._repository, "get_search_tasks", None)
+                task_updater = getattr(self._repository, "update_search_task", None)
+                if callable(task_getter) and callable(task_updater):
+                    for task in task_getter(search_id):
+                        if str(task.status) == "RUNNING":
+                            task_updater(
+                                search_id,
+                                str(task.person_id),
+                                str(task.source_id),
+                                status="FAILED",
+                                error_type=self._classify_error(exc),
+                                error_message=str(exc),
+                            )
                 for item in self.get_search_sources(search_id):
                     if str(item.status) in {"PENDING", "RUNNING"}:
                         self._repository.update_search_source(
@@ -106,6 +120,9 @@ class SearchService:
     def request_cancel(self, search_id: str) -> Any:
         return self._repository.request_search_cancel(search_id)
 
+    def prepare_resume(self, search_id: str) -> Any:
+        return self._repository.prepare_search_resume(search_id)
+
     def delete_search(self, search_id: str) -> bool:
         return bool(self._repository.delete_search(search_id))
 
@@ -117,6 +134,10 @@ class SearchService:
 
     def get_search_sources(self, search_id: str) -> list[Any]:
         return self._repository.get_search_sources(search_id)
+
+    def get_search_tasks(self, search_id: str) -> list[Any]:
+        getter = getattr(self._repository, "get_search_tasks", None)
+        return list(getter(search_id)) if callable(getter) else []
 
     def list_search_people(self, search_id: str) -> list[Any]:
         return self._repository.list_search_people(search_id)
@@ -271,13 +292,37 @@ class SearchService:
         return prepared
 
     def _execute_search(self, search: Any, names: list[str], sources: list[str], start_date: datetime, end_date: datetime) -> None:
-        total_tasks = max(1, len(names) * len(sources))
-        processed_tasks = 0
-        total_results = 0
-        edition_keys: set[str] = set()
+        task_getter = getattr(self._repository, "get_search_tasks", None)
+        task_updater = getattr(self._repository, "update_search_task", None)
+        tracked_tasks = list(task_getter(search.id)) if callable(task_getter) else []
+        task_tracking = bool(tracked_tasks) and callable(task_updater)
+
+        people_by_id = {
+            str(person.id): str(person.name)
+            for person in self.list_search_people(search.id)
+        } if task_tracking else {}
+        tasks_by_source: dict[str, list[Any]] = {}
+        for task in tracked_tasks:
+            tasks_by_source.setdefault(str(task.source_id), []).append(task)
+
+        total_tasks = max(1, len(tracked_tasks) if task_tracking else len(names) * len(sources))
+        processed_tasks = (
+            sum(1 for task in tracked_tasks if str(task.status) == "COMPLETED")
+            if task_tracking
+            else 0
+        )
+        result_lister = getattr(self._repository, "list_results", None)
+        existing_results = list(result_lister(search.id)) if callable(result_lister) else []
+        total_results = len(existing_results)
+        edition_keys = {
+            str(result.edition_id)
+            for result in existing_results
+            if getattr(result, "edition_id", None)
+        }
+        initial_total_editions = int(getattr(search, "total_editions", 0) or 0)
         source_statuses: list[str] = []
 
-        # Cache válido apenas durante esta pesquisa. A chave física impede que PREF e
+        # Cache válido apenas durante esta execução. A chave física impede que PREF e
         # PREV consultem/baixem/processem o mesmo Diário duas vezes.
         discovery_cache: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
         edition_cache: dict[str, tuple[list[dict[str, object]], str]] = {}
@@ -286,12 +331,24 @@ class SearchService:
             self._mark_cancelled(search.id)
             return
 
-        self._repository.update_search(search.id, status="RUNNING", progress_percentage=0)
+        starting_progress = min(99, int((processed_tasks / total_tasks) * 100))
+        self._repository.update_search(
+            search.id,
+            status="RUNNING",
+            progress_percentage=starting_progress,
+        )
 
         for source_code in sources:
             if self._cancel_requested(search.id):
                 self._mark_cancelled(search.id)
                 return
+
+            source_tasks = tasks_by_source.get(source_code, [])
+            if task_tracking and source_tasks and all(
+                str(task.status) == "COMPLETED" for task in source_tasks
+            ):
+                source_statuses.append("COMPLETED")
+                continue
 
             adapter = get_adapter(source_code)
             physical_source_id = get_physical_source_id(source_code)
@@ -301,14 +358,40 @@ class SearchService:
             source_failures = 0
             last_error_type: str | None = None
             last_error_message: str | None = None
+            work_items: list[tuple[Any | None, str]] = (
+                [
+                    (task, people_by_id.get(str(task.person_id), ""))
+                    for task in source_tasks
+                    if str(task.status) != "COMPLETED"
+                ]
+                if task_tracking and source_tasks
+                else [(None, name) for name in names]
+            )
 
-            for name in names:
+            for task, name in work_items:
                 if self._cancel_requested(search.id):
                     self._mark_cancelled(search.id)
                     return
 
-                task_had_failure = False
-                task_had_success = False
+                if not name:
+                    task_had_failure = True
+                    task_had_success = False
+                    last_error_type = "PROCESSING_ERROR"
+                    last_error_message = "Nome da etapa de pesquisa não encontrado"
+                else:
+                    task_had_failure = False
+                    task_had_success = False
+
+                if task is not None:
+                    task_updater(
+                        search.id,
+                        str(task.person_id),
+                        source_code,
+                        status="RUNNING",
+                        total_candidates=0,
+                        processed_candidates=0,
+                    )
+
                 discovery_key = (
                     physical_source_id,
                     normalize_name(name),
@@ -316,6 +399,8 @@ class SearchService:
                     end_date.date().isoformat(),
                 )
                 try:
+                    if not name:
+                        raise ValueError(last_error_message)
                     if discovery_key not in discovery_cache:
                         discovery_cache[discovery_key] = discover_candidates(adapter, name, start_date, end_date)
                     raw_results = discovery_cache[discovery_key]
@@ -344,13 +429,25 @@ class SearchService:
                             last_error_type = self._classify_error(exc)
                             last_error_message = str(exc)
 
+                        if task is not None:
+                            task_updater(
+                                search.id,
+                                str(task.person_id),
+                                source_code,
+                                status="RUNNING",
+                                error_type=last_error_type if task_had_failure else None,
+                                error_message=last_error_message if task_had_failure else None,
+                                total_candidates=len(raw_results),
+                                processed_candidates=candidate_index,
+                            )
+
                         partial_progress = int(
                             ((processed_tasks + (candidate_index / candidate_count)) / total_tasks) * 100
                         )
                         self._repository.update_search(
                             search.id,
                             status="RUNNING",
-                            total_editions=len(edition_keys),
+                            total_editions=max(initial_total_editions, len(edition_keys)),
                             total_results=total_results,
                             progress_percentage=min(99, partial_progress),
                         )
@@ -364,16 +461,46 @@ class SearchService:
                 if task_had_failure:
                     source_failures += 1
 
+                if task is not None:
+                    task_updater(
+                        search.id,
+                        str(task.person_id),
+                        source_code,
+                        status="FAILED" if task_had_failure else "COMPLETED",
+                        error_type=last_error_type if task_had_failure else None,
+                        error_message=last_error_message if task_had_failure else None,
+                    )
+
                 processed_tasks += 1
                 self._repository.update_search(
                     search.id,
                     status="RUNNING",
-                    total_editions=len(edition_keys),
+                    total_editions=max(initial_total_editions, len(edition_keys)),
                     total_results=total_results,
                     progress_percentage=min(99, int((processed_tasks / total_tasks) * 100)),
                 )
 
-            if source_failures == 0:
+            if task_tracking and source_tasks:
+                refreshed_tasks = [
+                    task
+                    for task in task_getter(search.id)
+                    if str(task.source_id) == source_code
+                ]
+                completed_count = sum(
+                    1 for task in refreshed_tasks if str(task.status) == "COMPLETED"
+                )
+                failed_count = sum(
+                    1 for task in refreshed_tasks if str(task.status) == "FAILED"
+                )
+                if refreshed_tasks and completed_count == len(refreshed_tasks):
+                    source_status = "COMPLETED"
+                    last_error_type = None
+                    last_error_message = None
+                elif refreshed_tasks and failed_count == len(refreshed_tasks):
+                    source_status = "FAILED"
+                else:
+                    source_status = "PARTIAL"
+            elif source_failures == 0:
                 source_status = "COMPLETED"
                 last_error_type = None
                 last_error_message = None
@@ -405,7 +532,7 @@ class SearchService:
         self._repository.update_search(
             search.id,
             status=final_status,
-            total_editions=len(edition_keys),
+            total_editions=max(initial_total_editions, len(edition_keys)),
             total_results=total_results,
             progress_percentage=100,
         )
@@ -415,6 +542,17 @@ class SearchService:
         return bool(checker(search_id)) if callable(checker) else False
 
     def _mark_cancelled(self, search_id: str) -> None:
+        task_getter = getattr(self._repository, "get_search_tasks", None)
+        task_updater = getattr(self._repository, "update_search_task", None)
+        if callable(task_getter) and callable(task_updater):
+            for task in task_getter(search_id):
+                if str(task.status) == "RUNNING":
+                    task_updater(
+                        search_id,
+                        str(task.person_id),
+                        str(task.source_id),
+                        status="CANCELLED",
+                    )
         for item in self.get_search_sources(search_id):
             if str(item.status) in {"PENDING", "RUNNING"}:
                 self._repository.update_search_source(
@@ -523,13 +661,53 @@ class SearchService:
         lines = [" ".join(line.split()) for line in page_text.splitlines() if line.strip()]
         if not lines:
             return None
-        for index in range(len(lines)):
-            start = max(0, index - 5)
-            end = min(len(lines), index + 7)
-            block = "\n".join(lines[start:end])
-            if normalized_person in normalize_name(block):
-                return block[:2500]
-        return None
+
+        # Localiza o menor conjunto de linhas que contém o nome. Isso cobre PDFs
+        # que quebram um nome entre duas ou três linhas, como tabelas do DOE-TO.
+        anchor: tuple[int, int] | None = None
+        for start_index in range(len(lines)):
+            for end_index in range(start_index, min(len(lines), start_index + 4)):
+                block = "\n".join(lines[start_index : end_index + 1])
+                if normalized_person in normalize_name(block):
+                    anchor = (start_index, end_index)
+                    break
+            if anchor is not None:
+                break
+
+        if anchor is None:
+            return None
+
+        anchor_start, anchor_end = anchor
+
+        def is_row_number(index: int) -> bool:
+            return bool(re.fullmatch(r"\d{1,4}", lines[index]))
+
+        def is_registration(index: int) -> bool:
+            compact = re.sub(r"\s+", "", lines[index])
+            return bool(re.fullmatch(r"\d{4,}(?:[/.-]\d+)?", compact))
+
+        # Em tabelas, procura o início do registro atual: número sequencial seguido
+        # pela matrícula. O recorte termina antes do próximo registro, preservando
+        # cargo, tipo do ato e período sem trazer dados da pessoa anterior.
+        record_start: int | None = None
+        for index in range(anchor_start, max(-1, anchor_start - 8), -1):
+            if index + 1 < len(lines) and is_row_number(index) and is_registration(index + 1):
+                record_start = index
+                break
+
+        if record_start is not None:
+            record_end = min(len(lines), anchor_end + 10)
+            for index in range(anchor_end + 1, min(len(lines) - 1, anchor_end + 20)):
+                if is_row_number(index) and is_registration(index + 1):
+                    record_end = index
+                    break
+            return "\n".join(lines[record_start:record_end])[:2500]
+
+        # Atos em texto corrido continuam usando contexto dos dois lados, agora
+        # ancorado diretamente no nome em vez de no primeiro bloco que o alcança.
+        start = max(0, anchor_start - 5)
+        end = min(len(lines), anchor_end + 7)
+        return "\n".join(lines[start:end])[:2500]
 
     @staticmethod
     def _classify_error(exc: Exception) -> str:

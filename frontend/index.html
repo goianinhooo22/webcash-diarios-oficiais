@@ -1123,6 +1123,7 @@
               <p id="resultsSubtitle">Confira os atos e suas evidências oficiais.</p>
             </div>
             <div class="results-toolbar">
+              <button id="resumeSearch" class="secondary-button" type="button" hidden>Retomar pesquisa</button>
               <button id="stopSearch" class="secondary-button" type="button" hidden>Parar pesquisa</button>
               <button id="deleteSearch" class="danger-button" type="button">Excluir pesquisa</button>
               <a id="exportLink" class="secondary-button" href="#" download>Baixar relatório CSV</a>
@@ -1188,6 +1189,7 @@
         historyList: document.querySelector("#historyList"),
         resultsSection: document.querySelector("#resultsSection"),
         resultsSubtitle: document.querySelector("#resultsSubtitle"),
+        resumeSearch: document.querySelector("#resumeSearch"),
         stopSearch: document.querySelector("#stopSearch"),
         deleteSearch: document.querySelector("#deleteSearch"),
         exportLink: document.querySelector("#exportLink"),
@@ -1268,9 +1270,14 @@
       };
 
       const activeSearchStatuses = new Set(["PENDING", "RUNNING", "CANCEL_REQUESTED"]);
+      const resumableSearchStatuses = new Set(["CANCELLED", "PARTIAL", "FAILED"]);
 
       function isSearchActive(status) {
         return activeSearchStatuses.has(String(status || ""));
+      }
+
+      function canResumeSearch(status) {
+        return resumableSearchStatuses.has(String(status || ""));
       }
 
       function escapeHtml(value) {
@@ -1534,6 +1541,10 @@
         elements.progressValue.textContent = `${progress}%`;
         elements.progressBar.style.width = `${progress}%`;
         elements.progressTrack.setAttribute("aria-valuenow", String(progress));
+        const resumable = search.can_resume ?? canResumeSearch(status);
+        elements.resumeSearch.hidden = active || !resumable;
+        elements.resumeSearch.disabled = active;
+        elements.resumeSearch.textContent = "Retomar pesquisa";
         elements.stopSearch.hidden = !active;
         elements.stopSearch.disabled = status === "CANCEL_REQUESTED";
         elements.stopSearch.textContent = status === "CANCEL_REQUESTED"
@@ -1635,7 +1646,11 @@
             ? `${results.length} ${results.length === 1 ? "ocorrência localizada até agora" : "ocorrências localizadas até agora"}. A pesquisa continua em andamento.`
             : "A pesquisa está em andamento. Os resultados aparecerão aqui automaticamente.";
         } else if (status === "CANCELLED") {
-          elements.resultsSubtitle.textContent = "A pesquisa foi interrompida. Os resultados já encontrados foram preservados.";
+          elements.resultsSubtitle.textContent = "A pesquisa foi interrompida. Os resultados encontrados foram preservados e você pode retomá-la com segurança.";
+        } else if (["PARTIAL", "FAILED"].includes(status)) {
+          elements.resultsSubtitle.textContent = results.length
+            ? `${results.length} ${results.length === 1 ? "ocorrência foi preservada" : "ocorrências foram preservadas"}. Você pode retomar somente as etapas pendentes.`
+            : "A pesquisa não concluiu todas as etapas. Você pode retomá-la com segurança.";
         } else {
           elements.resultsSubtitle.textContent = results.length
             ? `${results.length} ${results.length === 1 ? "ocorrência encontrada" : "ocorrências encontradas"}. Revise os itens antes de utilizar o relatório.`
@@ -1686,9 +1701,12 @@
         period.textContent = `${formatDate(search.start_date)} a ${formatDate(search.end_date)}`;
         const count = document.createElement("span");
         const status = String(search.status || "PENDING");
+        const resumable = search.can_resume ?? canResumeSearch(status);
         count.textContent = isSearchActive(status)
           ? `${search.progress_percentage || 0}% · em andamento`
-          : `${search.total_results || 0} resultado(s)`;
+          : resumable
+            ? `${search.total_results || 0} resultado(s) · pode retomar`
+            : `${search.total_results || 0} resultado(s)`;
         meta.append(period, count);
         button.append(title, meta);
 
@@ -1758,7 +1776,7 @@
           if (status === "COMPLETED") {
             setFormMessage("Pesquisa concluída.");
           } else if (status === "CANCELLED") {
-            setFormMessage("Pesquisa interrompida. Você já pode excluí-la ou consultar os resultados parciais.");
+            setFormMessage("Pesquisa interrompida. Os resultados foram preservados e ela pode ser retomada.");
           } else if (status === "PARTIAL") {
             setFormMessage("Pesquisa concluída com avisos em uma ou mais fontes.", true);
           } else if (status === "FAILED") {
@@ -1791,6 +1809,25 @@
         } catch (error) {
           showToast(error.message);
           elements.stopSearch.disabled = false;
+        }
+      }
+
+      async function resumeCurrentSearch() {
+        const searchId = state.currentSearchId;
+        if (!searchId) return;
+        elements.resumeSearch.disabled = true;
+        elements.resumeSearch.textContent = "Retomando...";
+        try {
+          const search = await api(`/api/searches/${encodeURIComponent(searchId)}/resume`, {
+            method: "POST",
+          });
+          renderResults({ search, results: state.resultData?.results || [] });
+          setFormMessage(search.message || "Pesquisa retomada com segurança.");
+          await loadHistory();
+          monitorSearch(searchId);
+        } catch (error) {
+          showToast(error.message);
+          if (state.resultData?.search) renderProgress(state.resultData.search);
         }
       }
 
@@ -1875,6 +1912,7 @@
         if (!item) return;
         openSearch(item.dataset.searchId, true);
       });
+      elements.resumeSearch.addEventListener("click", resumeCurrentSearch);
       elements.stopSearch.addEventListener("click", stopCurrentSearch);
       elements.deleteSearch.addEventListener("click", () => deleteSearchById(state.currentSearchId));
       elements.resultList.addEventListener("click", (event) => {

@@ -97,3 +97,54 @@ def test_search_left_running_by_restart_is_recovered_as_cancelled() -> None:
     source = repository.get_search_sources(search_id)[0]
     assert source.status == "CANCELLED"
     assert source.error_type == "APPLICATION_RESTARTED"
+
+
+def test_resume_preserves_completed_name_and_resets_only_pending_work() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    search = repository.create_search(
+        names=["Ana Souza", "Beatriz Lima"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        source_codes=["GURUPI_PREF"],
+    )
+    tasks = repository.get_search_tasks(search.id)
+    assert len(tasks) == 2
+
+    repository.update_search_task(
+        search.id,
+        tasks[0].person_id,
+        "GURUPI_PREF",
+        status="COMPLETED",
+        total_candidates=2,
+        processed_candidates=2,
+    )
+    repository.update_search_task(
+        search.id,
+        tasks[1].person_id,
+        "GURUPI_PREF",
+        status="CANCELLED",
+        total_candidates=3,
+        processed_candidates=1,
+    )
+    repository.update_search_source(search.id, "GURUPI_PREF", status="CANCELLED")
+    repository.update_search(search.id, status="CANCELLED", progress_percentage=50)
+
+    resumed = repository.prepare_search_resume(search.id)
+    resumed_tasks = repository.get_search_tasks(search.id)
+
+    assert resumed.status == "PENDING"
+    assert resumed.progress_percentage == 50
+    assert [task.status for task in resumed_tasks] == ["COMPLETED", "PENDING"]
+    assert resumed_tasks[0].processed_candidates == 2
+    assert resumed_tasks[1].processed_candidates == 0
+    assert repository.get_search_sources(search.id)[0].status == "PENDING"
+
+    try:
+        repository.prepare_search_resume(search.id)
+    except ValueError as exc:
+        assert "andamento" in str(exc)
+    else:
+        raise AssertionError("A mesma pesquisa não pode ser retomada duas vezes ao mesmo tempo")

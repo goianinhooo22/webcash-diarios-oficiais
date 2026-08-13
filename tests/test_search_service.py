@@ -187,3 +187,133 @@ def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_on
     assert repository.final_search_update["total_editions"] == 1
     assert repository.final_search_update["total_results"] == 1
     assert any(value is not None and 0 < value < 100 for value in repository.progress_updates)
+
+
+def test_resumed_search_processes_only_the_unfinished_name(monkeypatch) -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    discovered_names: list[str] = []
+
+    class FakeAdapter:
+        def get_source_info(self):
+            return {
+                "id": "GURUPI_DIARIO",
+                "code": "GURUPI_DIARIO",
+                "name": "Diário Oficial de Gurupi",
+            }
+
+        def normalize_metadata(self, raw):
+            return dict(raw)
+
+        def download_edition(self, edition_id: str) -> bytes:
+            return b"%PDF-fake-gurupi"
+
+    fake_adapter = FakeAdapter()
+
+    def fake_discover_candidates(adapter, name, start_date, end_date):
+        assert adapter is fake_adapter
+        discovered_names.append(name)
+        return [
+            {
+                "edition_id": "2001",
+                "edition_number": "1999",
+                "publication_date": datetime(2026, 1, 15),
+                "original_url": "https://diariooficial.gurupi.to.gov.br/2001",
+                "file_url": "https://diariooficial.gurupi.to.gov.br/2001.pdf",
+            }
+        ]
+
+    monkeypatch.setattr("app.services.search_service.get_adapter", lambda source_code: fake_adapter)
+    monkeypatch.setattr("app.services.search_service.discover_candidates", fake_discover_candidates)
+
+    service = SearchService(repository=repository)
+    monkeypatch.setattr(
+        service._pdf_parser,
+        "extract_pages",
+        lambda pdf: [
+            {
+                "page": 1,
+                "text": "PORTARIA. Fica EXONERADA BEATRIZ LIMA, a pedido, do cargo municipal.",
+            }
+        ],
+    )
+    search = service.create_search(
+        SimpleNamespace(
+            names=["ANA SOUZA", "BEATRIZ LIMA"],
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 1, 31),
+            sources=["GURUPI_PREF"],
+            unknown_convenio=False,
+        )
+    )
+    people = repository.list_search_people(search.id)
+    repository.update_search_task(
+        search.id,
+        people[0].id,
+        "GURUPI_PREF",
+        status="COMPLETED",
+        total_candidates=1,
+        processed_candidates=1,
+    )
+    repository.update_search_task(
+        search.id,
+        people[1].id,
+        "GURUPI_PREF",
+        status="CANCELLED",
+    )
+    repository.update_search_source(search.id, "GURUPI_PREF", status="CANCELLED")
+    repository.update_search(search.id, status="CANCELLED", progress_percentage=50)
+
+    service.prepare_resume(search.id)
+    resumed = service.run_search(search.id)
+
+    assert discovered_names == ["BEATRIZ LIMA"]
+    assert resumed.status == "COMPLETED"
+    assert resumed.progress_percentage == 100
+    assert [task.status for task in repository.get_search_tasks(search.id)] == [
+        "COMPLETED",
+        "COMPLETED",
+    ]
+    assert len(repository.list_results(search.id)) == 1
+
+
+def test_table_excerpt_keeps_searched_person_record_and_excludes_previous_person() -> None:
+    page_text = """
+12/02/2026
+83
+11842130/2
+JORDANNA DA SILVA NEVES
+Analista II
+Licença Maternidade - INSS
+22/01/2026 a
+20/07/2026
+84
+666509/2
+JOSE JEAN OLIVEIRA
+NEVES
+Assistente Administrativo
+Licença para Tratamento
+de Saúde
+08/02/2026 a
+08/04/2026
+85
+998877/1
+MARIA DA SILVA
+Analista Técnico
+Licença Maternidade
+"""
+
+    excerpt = SearchService._find_excerpt(
+        page_text,
+        "JOSE JEAN OLIVEIRA NEVES",
+    )
+
+    assert excerpt is not None
+    assert excerpt.startswith("84\n666509/2\nJOSE JEAN OLIVEIRA\nNEVES")
+    assert "Assistente Administrativo" in excerpt
+    assert "Licença para Tratamento\nde Saúde" in excerpt
+    assert "08/02/2026 a\n08/04/2026" in excerpt
+    assert "JORDANNA DA SILVA NEVES" not in excerpt
+    assert "MARIA DA SILVA" not in excerpt

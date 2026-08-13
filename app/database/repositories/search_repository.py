@@ -12,6 +12,7 @@ from app.database.models.search import Search
 from app.database.models.search_person import SearchPerson
 from app.database.models.search_result import SearchResult
 from app.database.models.search_source import SearchSource
+from app.database.models.search_task import SearchTask
 from app.database.models.source import Source
 from app.database.session import SessionLocal
 from app.utils.names import normalize_name
@@ -145,15 +146,16 @@ class SearchRepository:
         )
         self._session.add(search)
 
+        people: list[SearchPerson] = []
         for index, name in enumerate(names, start=1):
-            self._session.add(
-                SearchPerson(
-                    id=f"{search_id}-person-{index}",
-                    search_id=search_id,
-                    name=name,
-                    normalized_name=normalize_name(name),
-                )
+            person = SearchPerson(
+                id=f"{search_id}-person-{index}",
+                search_id=search_id,
+                name=name,
+                normalized_name=normalize_name(name),
             )
+            people.append(person)
+            self._session.add(person)
 
         for source_code in source_codes:
             self._session.add(
@@ -165,6 +167,22 @@ class SearchRepository:
                     status="PENDING",
                 )
             )
+
+        for person in people:
+            for source_code in source_codes:
+                stable_key = f"{person.id}:{source_code}"
+                digest = hashlib.sha256(stable_key.encode("utf-8")).hexdigest()[:32]
+                self._session.add(
+                    SearchTask(
+                        id=f"task-{digest}",
+                        search_id=search_id,
+                        person_id=person.id,
+                        source_id=source_code,
+                        status="PENDING",
+                        total_candidates=0,
+                        processed_candidates=0,
+                    )
+                )
 
         self._session.commit()
         return search
@@ -191,6 +209,14 @@ class SearchRepository:
             self._session.query(SearchSource)
             .filter(SearchSource.search_id == search_id)
             .order_by(SearchSource.source_id.asc())
+            .all()
+        )
+
+    def get_search_tasks(self, search_id: str) -> list[SearchTask]:
+        return (
+            self._session.query(SearchTask)
+            .filter(SearchTask.search_id == search_id)
+            .order_by(SearchTask.source_id.asc(), SearchTask.person_id.asc())
             .all()
         )
 
@@ -314,6 +340,20 @@ class SearchRepository:
         return result
 
     def save_evidence(self, *, result_id: str, edition: str, source: str, page: str, excerpt: str, original_url: str, file_hash: str | None) -> Evidence:
+        existing = (
+            self._session.query(Evidence)
+            .filter(
+                Evidence.result_id == result_id,
+                Evidence.edition == edition,
+                Evidence.source == source,
+                Evidence.page == page,
+                Evidence.file_hash == file_hash,
+            )
+            .first()
+        )
+        if existing is not None:
+            return existing
+
         evidence = Evidence(
             id=f"evidence-{uuid4().hex}",
             result_id=result_id,
@@ -326,6 +366,7 @@ class SearchRepository:
             captured_at=datetime.now(),
         )
         self._session.add(evidence)
+        self._session.flush()
         return evidence
 
     def update_search(self, search_id: str, **kwargs: Any) -> Search:
@@ -360,6 +401,73 @@ class SearchRepository:
             self._session.commit()
         return search
 
+    def prepare_search_resume(self, search_id: str) -> Search:
+        allowed_statuses = {"CANCELLED", "PARTIAL", "FAILED"}
+        claimed = (
+            self._session.query(Search)
+            .filter(Search.id == search_id, Search.status.in_(allowed_statuses))
+            .update(
+                {
+                    Search.status: "PENDING",
+                    Search.updated_at: datetime.now(),
+                },
+                synchronize_session=False,
+            )
+        )
+        if claimed != 1:
+            self._session.rollback()
+            search = self.get_search(search_id)
+            if search is None:
+                raise ValueError("Pesquisa não encontrada")
+            if str(search.status) == "COMPLETED":
+                raise ValueError("Esta pesquisa já foi concluída")
+            raise ValueError("Esta pesquisa já está em andamento ou não pode ser retomada")
+
+        pending_tasks = (
+            self._session.query(SearchTask)
+            .filter(SearchTask.search_id == search_id, SearchTask.status != "COMPLETED")
+            .all()
+        )
+        if not pending_tasks:
+            self._session.rollback()
+            raise ValueError("Não há etapas pendentes para retomar nesta pesquisa")
+
+        pending_source_ids = {str(task.source_id) for task in pending_tasks}
+        for task in pending_tasks:
+            task.status = "PENDING"
+            task.error_type = None
+            task.error_message = None
+            task.total_candidates = 0
+            task.processed_candidates = 0
+            task.processed_at = None
+
+        for source in self.get_search_sources(search_id):
+            if str(source.source_id) not in pending_source_ids:
+                continue
+            source.status = "PENDING"
+            source.error_type = None
+            source.error_message = None
+            source.processed_at = None
+
+        completed_tasks = (
+            self._session.query(SearchTask)
+            .filter(SearchTask.search_id == search_id, SearchTask.status == "COMPLETED")
+            .count()
+        )
+        total_tasks = self._session.query(SearchTask).filter(SearchTask.search_id == search_id).count()
+        search = self.get_search(search_id)
+        if search is None:
+            self._session.rollback()
+            raise ValueError("Pesquisa não encontrada")
+        search.progress_percentage = int((completed_tasks / max(1, total_tasks)) * 100)
+        search.total_results = (
+            self._session.query(SearchResult)
+            .filter(SearchResult.search_id == search_id)
+            .count()
+        )
+        self._session.commit()
+        return search
+
     def recover_interrupted_searches(self) -> int:
         active_statuses = {"PENDING", "RUNNING", "CANCEL_REQUESTED"}
         searches = self._session.query(Search).filter(Search.status.in_(active_statuses)).all()
@@ -376,6 +484,18 @@ class SearchRepository:
                 SearchSource.error_type: "APPLICATION_RESTARTED",
                 SearchSource.error_message: "Pesquisa interrompida porque o aplicativo foi reiniciado.",
                 SearchSource.processed_at: datetime.now(),
+            },
+            synchronize_session=False,
+        )
+        self._session.query(SearchTask).filter(
+            SearchTask.search_id.in_(search_ids),
+            SearchTask.status == "RUNNING",
+        ).update(
+            {
+                SearchTask.status: "CANCELLED",
+                SearchTask.error_type: "APPLICATION_RESTARTED",
+                SearchTask.error_message: "Etapa interrompida porque o aplicativo foi reiniciado.",
+                SearchTask.processed_at: datetime.now(),
             },
             synchronize_session=False,
         )
@@ -403,6 +523,9 @@ class SearchRepository:
                 synchronize_session=False
             )
         self._session.query(SearchResult).filter(SearchResult.search_id == search_id).delete(
+            synchronize_session=False
+        )
+        self._session.query(SearchTask).filter(SearchTask.search_id == search_id).delete(
             synchronize_session=False
         )
         self._session.query(SearchPerson).filter(SearchPerson.search_id == search_id).delete(
@@ -439,6 +562,42 @@ class SearchRepository:
         item.processed_at = datetime.now()
         self._session.commit()
         return item
+
+    def update_search_task(
+        self,
+        search_id: str,
+        person_id: str,
+        source_id: str,
+        *,
+        status: str,
+        error_type: str | None = None,
+        error_message: str | None = None,
+        total_candidates: int | None = None,
+        processed_candidates: int | None = None,
+    ) -> SearchTask:
+        task = (
+            self._session.query(SearchTask)
+            .filter(
+                SearchTask.search_id == search_id,
+                SearchTask.person_id == person_id,
+                SearchTask.source_id == source_id,
+            )
+            .one_or_none()
+        )
+        if task is None:
+            raise ValueError(
+                f"Search task {person_id}/{source_id} not found in search {search_id}"
+            )
+        task.status = status
+        task.error_type = error_type
+        task.error_message = error_message[:1000] if error_message else None
+        if total_candidates is not None:
+            task.total_candidates = total_candidates
+        if processed_candidates is not None:
+            task.processed_candidates = processed_candidates
+        task.processed_at = datetime.now() if status in {"COMPLETED", "FAILED", "CANCELLED"} else None
+        self._session.commit()
+        return task
 
     def review_result(self, result_id: str, review_status: str) -> SearchResult:
         result = self.get_result(result_id)

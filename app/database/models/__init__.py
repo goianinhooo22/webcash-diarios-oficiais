@@ -7,4 +7,5 @@ from app.database.models.search import Search
 from app.database.models.search_person import SearchPerson
 from app.database.models.search_result import SearchResult
 from app.database.models.search_source import SearchSource
+from app.database.models.search_task import SearchTask
 from app.database.models.source import Source

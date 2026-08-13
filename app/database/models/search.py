@@ -21,4 +21,5 @@ class Search(Base):
 
     persons = relationship("SearchPerson", back_populates="search")
     search_sources = relationship("SearchSource", back_populates="search")
+    tasks = relationship("SearchTask", back_populates="search")
     results = relationship("SearchResult", back_populates="search")

@@ -21,6 +21,7 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="endDate"' in content
     assert 'id="sourceList"' in content
     assert 'id="resultsSection"' in content
+    assert 'id="resumeSearch"' in content
     assert 'id="stopSearch"' in content
     assert 'id="deleteSearch"' in content
     assert 'id="progressBar"' in content
@@ -30,8 +31,10 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/api/sources/coverage" in content
     assert "/api/searches" in content
     assert "/cancel" in content
+    assert "/resume" in content
     assert 'method: "DELETE"' in content
     assert "monitorSearch" in content
+    assert "resumeCurrentSearch" in content
     assert "0.2 Beta Test" in content
 
 

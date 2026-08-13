@@ -1,4 +1,4 @@
-# WebCash 0.1 Beta Test
+# WebCash 0.2 Beta Test
 
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
@@ -15,6 +15,15 @@ Não é necessário login ou senha. O aplicativo e o banco de dados permanecem n
 máquina do usuário.
 
 Para encerrar, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
+
+## Pesquisas interrompidas
+
+Se uma pesquisa for interrompida, abra-a pelo histórico e clique em **Retomar
+pesquisa**. O WebCash preserva os resultados já salvos e executa novamente somente
+as combinações de nome e convênio que não foram concluídas.
+
+O botão também aparece quando uma fonte termina parcialmente ou com falha. Não é
+necessário criar outra pesquisa igual.
 
 ## Convênios incluídos nesta Beta
 

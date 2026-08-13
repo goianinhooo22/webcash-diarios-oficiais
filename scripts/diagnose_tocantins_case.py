@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,22 +23,36 @@ START = datetime(2026, 4, 16)
 END = datetime(2026, 4, 16)
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Diagnostica um nome em uma data do DOE Tocantins")
+    parser.add_argument("--name", default=NAME)
+    parser.add_argument("--start", default=START.date().isoformat())
+    parser.add_argument("--end", default=END.date().isoformat())
+    parser.add_argument("--source", default=SOURCE)
+    return parser.parse_args()
+
+
 def main() -> int:
-    adapter = get_adapter(SOURCE)
+    args = _parse_args()
+    source = str(args.source)
+    name = str(args.name)
+    start = datetime.fromisoformat(str(args.start))
+    end = datetime.fromisoformat(str(args.end))
+    adapter = get_adapter(source)
     parser = PDFParser()
     classifier = ClassificationService()
 
-    print(f"SOURCE: {SOURCE}")
-    print(f"NAME: {NAME}")
-    print(f"PERIOD: {START.date()} -> {END.date()}")
+    print(f"SOURCE: {source}")
+    print(f"NAME: {name}")
+    print(f"PERIOD: {start.date()} -> {end.date()}")
 
-    candidates = discover_candidates(adapter, NAME, START, END)
+    candidates = discover_candidates(adapter, name, start, end)
     print(f"CANDIDATES: {len(candidates)}")
     if not candidates:
         print("DIAGNOSIS: NO_CANDIDATE_EDITION")
         return 2
 
-    normalized_name = normalize_name(NAME)
+    normalized_name = normalize_name(name)
     name_tokens = [token for token in normalized_name.split() if len(token) > 1]
 
     for index, raw in enumerate(candidates, start=1):

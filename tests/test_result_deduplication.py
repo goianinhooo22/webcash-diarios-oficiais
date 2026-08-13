@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.database.models import Base
+from app.database.models import Base, Evidence
 from app.database.repositories.search_repository import SearchRepository
 
 
@@ -105,6 +105,29 @@ def test_same_event_across_pages_is_consolidated_and_keeps_stronger_effect() -> 
     )
 
     assert first.id == second.id
+
+    first_evidence = repository.save_evidence(
+        result_id=first.id,
+        edition="1541",
+        source="GURUPI_PREF",
+        page="2",
+        excerpt="Fica EXONERADA a pedido, VILMA TEREZINHA BERNARDES DE FREITAS GOMES.",
+        original_url="https://diariooficial.gurupi.to.gov.br/publicacoes/1546/visualizar",
+        file_hash="arquivo-1541",
+    )
+    repeated_evidence = repository.save_evidence(
+        result_id=first.id,
+        edition="1541",
+        source="GURUPI_PREF",
+        page="2",
+        excerpt="Fica EXONERADA a pedido, VILMA TEREZINHA BERNARDES DE FREITAS GOMES.",
+        original_url="https://diariooficial.gurupi.to.gov.br/publicacoes/1546/visualizar",
+        file_hash="arquivo-1541",
+    )
+    session.commit()
+
+    assert first_evidence.id == repeated_evidence.id
+    assert session.query(Evidence).count() == 1
 
     stored = repository.list_results(search.id)
     assert len(stored) == 1

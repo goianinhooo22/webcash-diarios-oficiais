@@ -15,6 +15,7 @@ pesquisas permanecem armazenados localmente.
 - permite escolher o período e os convênios que serão consultados;
 - acompanha automaticamente o andamento de cada fonte;
 - permite interromper e excluir pesquisas;
+- permite retomar pesquisas interrompidas sem repetir etapas já concluídas;
 - aceita repetir a mesma pesquisa sem conflito;
 - mostra o nome pesquisado e, quando necessário, o nome identificado no Diário;
 - exibe órgão, tipo de ato, data, página, trecho e link da publicação oficial;
@@ -45,6 +46,8 @@ Os demais convênios serão adicionados gradualmente em versões futuras.
 - correção da identificação do nome do servidor nos cartões de resultado;
 - proteção contra cabeçalhos como `NOME` ao colar ou importar listas;
 - tratamento de pesquisas que estavam em andamento quando o aplicativo foi fechado;
+- retomada segura por nome e convênio, preservando resultados e revisões já salvos;
+- recortes de tabelas centrados no servidor pesquisado, incluindo cargo, ato e período;
 - ampliação e refinamento das palavras-chave e das regras de contexto;
 - maior precisão na identificação de atos do GurupiPrev;
 - distinção mais segura entre atos funcionais e atos previdenciários.
