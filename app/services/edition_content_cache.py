@@ -51,6 +51,39 @@ class EditionContentCache:
             self._store(cache_path, pages, file_hash)
             return pages, file_hash, False
 
+    def get(
+        self,
+        source_id: str,
+        edition_id: str,
+    ) -> tuple[list[dict[str, Any]], str] | None:
+        """Read already extracted content without invoking a downloader."""
+        if not self._enabled:
+            return None
+        cache_path = self._cache_path(source_id, edition_id)
+        lock = self._lock_for(str(cache_path))
+        with lock:
+            return self._load(cache_path)
+
+    def put(
+        self,
+        source_id: str,
+        edition_id: str,
+        pages: list[dict[str, Any]],
+        file_hash: str,
+    ) -> tuple[list[dict[str, Any]], str, bool]:
+        """Store prepared content atomically, preserving a simultaneous winner."""
+        if not self._enabled:
+            return pages, file_hash, False
+        cache_path = self._cache_path(source_id, edition_id)
+        lock = self._lock_for(str(cache_path))
+        with lock:
+            cached = self._load(cache_path)
+            if cached is not None:
+                cached_pages, cached_hash = cached
+                return cached_pages, cached_hash, True
+            self._store(cache_path, pages, file_hash)
+            return pages, file_hash, False
+
     def _cache_path(self, source_id: str, edition_id: str) -> Path:
         safe_source = self._safe_key(source_id)
         safe_edition = self._safe_key(edition_id)

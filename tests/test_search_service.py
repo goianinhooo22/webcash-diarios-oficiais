@@ -11,6 +11,7 @@ from app.database.models import Base
 from app.database.repositories.search_repository import SearchRepository
 from app.services.search_service import SearchService
 from app.services.edition_content_cache import EditionContentCache
+from app.services.edition_text_index import EditionTextIndex
 
 
 def test_pdf_editions_are_prefetched_in_parallel_and_reused(
@@ -114,6 +115,131 @@ def test_candidate_discovery_prepares_multiple_names_in_parallel(monkeypatch) ->
 
     assert maximum_active_calls >= 2
     assert len(cache) == 3
+
+
+def test_state_sources_reuse_local_index_and_skip_remote_name_search(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    downloads = 0
+
+    candidate = {
+        "edition_id": "7000",
+        "edition_number": "7000",
+        "publication_date": datetime(2026, 7, 10),
+        "original_url": "https://example.test/7000",
+        "file_url": "https://example.test/7000.pdf",
+    }
+
+    class FakeAdapter:
+        def get_source_info(self):
+            return {
+                "id": "TOCANTINS_DOE",
+                "code": "TOCANTINS_DOE",
+                "name": "DOE Tocantins",
+                "city": "Palmas",
+                "state": "TO",
+                "entity_type": "STATE_DIARY",
+                "official_url": "https://example.test",
+                "adapter_name": "FakeAdapter",
+                "active": True,
+                "status": "ACTIVE",
+            }
+
+        def normalize_metadata(self, raw):
+            return dict(raw)
+
+        def download_edition(self, _edition_id: str):
+            nonlocal downloads
+            downloads += 1
+            return b"%PDF-local-index"
+
+        def search_remote(self, *_args, **_kwargs):
+            raise AssertionError("remote name search should not run")
+
+    fake_adapter = FakeAdapter()
+    monkeypatch.setattr("app.services.search_service.get_adapter", lambda _code: fake_adapter)
+    monkeypatch.setattr(
+        "app.services.search_service.list_editions_complete",
+        lambda *_args, **_kwargs: [candidate],
+    )
+    monkeypatch.setattr(
+        "app.services.search_service.PDFParser.extract_pages",
+        lambda _self, _pdf: [
+            {
+                "page": 4,
+                "text": "Registra o óbito da aposentada MARIA TESTE e encerra o benefício.",
+            }
+        ],
+    )
+
+    cache = EditionContentCache(root=tmp_path / "cache")
+    text_index = EditionTextIndex(path=tmp_path / "index.db")
+    service = SearchService(
+        repository=repository,
+        edition_cache=cache,
+        text_index=text_index,
+    )
+    payload = SimpleNamespace(
+        names=["MARIA TESTE"],
+        start_date=date(2026, 7, 1),
+        end_date=date(2026, 7, 31),
+        sources=["TOCANTINS_IGEPREV"],
+        unknown_convenio=False,
+    )
+
+    first = service.create_search(payload)
+    service._execute_search(
+        first,
+        ["MARIA TESTE"],
+        ["TOCANTINS_IGEPREV"],
+        datetime(2026, 7, 1),
+        datetime(2026, 7, 31),
+    )
+    second = service.create_search(payload)
+    service._execute_search(
+        second,
+        ["MARIA TESTE"],
+        ["TOCANTINS_IGEPREV"],
+        datetime(2026, 7, 1),
+        datetime(2026, 7, 31),
+    )
+    secad_payload = SimpleNamespace(
+        names=["MARIA TESTE"],
+        start_date=date(2026, 7, 1),
+        end_date=date(2026, 7, 31),
+        sources=["TOCANTINS_SECAD"],
+        unknown_convenio=False,
+    )
+    secad = service.create_search(secad_payload)
+    service._execute_search(
+        secad,
+        ["MARIA TESTE"],
+        ["TOCANTINS_SECAD"],
+        datetime(2026, 7, 1),
+        datetime(2026, 7, 31),
+    )
+
+    assert downloads == 1
+    assert repository.get_search(first.id).status == "COMPLETED"
+    assert repository.get_search(second.id).status == "COMPLETED"
+    assert repository.list_results(first.id)[0].category == "BENEFICIARY_DEATH"
+    assert repository.list_results(second.id)[0].category == "BENEFICIARY_DEATH"
+    assert repository.get_search(secad.id).status == "COMPLETED"
+    assert repository.list_results(secad.id) == []
+    assert text_index.status()["editions"] == 1
+
+
+def test_source_progress_is_mapped_to_its_share_of_the_total_search() -> None:
+    assert SearchService._source_progress(0, 5, 50) == 5
+    assert SearchService._source_progress(50, 5, 50) == 27
+    assert SearchService._source_progress(100, 5, 50) == 50
+    assert SearchService._source_progress(0, 50, 95) == 50
+    assert SearchService._source_progress(100, 50, 95) == 95
 
 
 def test_search_service_persists_search_and_persons_in_db() -> None:

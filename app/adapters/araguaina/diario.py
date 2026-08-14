@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, UTC
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlparse
 
@@ -9,6 +9,7 @@ import requests
 from app.adapters.base import BaseDiarioAdapter
 from app.core.config import settings
 from app.core.exceptions import SourceStructureChangedError
+from app.core.http_client import get as http_get
 from app.core.security import validate_url
 from app.core.tls import configure_system_trust_store
 
@@ -36,15 +37,15 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         }
 
     def get_health(self) -> dict[str, object]:
-        started_at = datetime.utcnow()
+        started_at = datetime.now(UTC)
         try:
             response = self._request_json(self._build_search_url("diario"))
             structure_valid = isinstance(response, dict) and "diarios" in response
-            elapsed_ms = (datetime.utcnow() - started_at).total_seconds() * 1000
+            elapsed_ms = (datetime.now(UTC) - started_at).total_seconds() * 1000
             return {
                 "status": "OK" if structure_valid else "ERROR",
-                "last_checked_at": datetime.utcnow().isoformat(),
-                "last_success": datetime.utcnow().isoformat() if structure_valid else None,
+                "last_checked_at": datetime.now(UTC).isoformat(),
+                "last_success": datetime.now(UTC).isoformat() if structure_valid else None,
                 "last_failure": None if structure_valid else "Resposta da busca de Araguaína sem bloco 'diarios'",
                 "consecutive_failures": 0 if structure_valid else 1,
                 "response_time": round(elapsed_ms, 2),
@@ -54,7 +55,7 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
         except (requests.RequestException, ValueError, SourceStructureChangedError) as exc:
             return {
                 "status": "ERROR",
-                "last_checked_at": datetime.utcnow().isoformat(),
+                "last_checked_at": datetime.now(UTC).isoformat(),
                 "last_success": None,
                 "last_failure": str(exc),
                 "consecutive_failures": 1,
@@ -362,7 +363,7 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
 
     def _request_json(self, url: str) -> Any:
         configure_system_trust_store()
-        response = requests.get(
+        response = http_get(
             validate_url(url),
             headers={"User-Agent": self.user_agent, "Accept": "application/json"},
             timeout=max(settings.adapter_timeout_seconds, 30),
@@ -375,7 +376,7 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
 
     def _download_pdf(self, url: str) -> bytes:
         configure_system_trust_store()
-        response = requests.get(
+        response = http_get(
             validate_url(url),
             headers={"User-Agent": self.user_agent},
             timeout=max(settings.adapter_timeout_seconds, 30),

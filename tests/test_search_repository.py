@@ -101,6 +101,24 @@ def test_search_left_running_by_restart_is_recovered_as_cancelled() -> None:
     assert source.error_type == "APPLICATION_RESTARTED"
 
 
+def test_search_progress_never_moves_backwards() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    search = repository.create_search(
+        names=["Maria Costa"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        source_codes=["TOCANTINS_SECAD", "TOCANTINS_IGEPREV"],
+    )
+
+    repository.update_search(search.id, status="RUNNING", progress_percentage=49)
+    repository.update_search(search.id, status="RUNNING", progress_percentage=5)
+
+    assert repository.get_search(search.id).progress_percentage == 49
+
+
 def test_resume_preserves_completed_name_and_resets_only_pending_work() -> None:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)

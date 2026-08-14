@@ -1401,10 +1401,13 @@
 
       async function checkConnection() {
         try {
-          await api("/api/health");
+          const health = await api("/api/health");
           elements.connection.classList.add("is-online");
           elements.connection.classList.remove("is-offline");
-          elements.connectionText.textContent = "Sistema disponível";
+          const indexedEditions = Number(health?.local_search_index?.editions) || 0;
+          elements.connectionText.textContent = indexedEditions
+            ? `Sistema disponível · ${indexedEditions} edições locais`
+            : "Sistema disponível · base local pronta";
         } catch (error) {
           elements.connection.classList.add("is-offline");
           elements.connection.classList.remove("is-online");
@@ -1618,13 +1621,15 @@
           const verificationStatus = String(source.verification_status || "");
           const processed = Number(source.verification_processed) || 0;
           const total = Number(source.verification_total) || 0;
+          const sourceLabel = sourceName(source.source_id);
           if (verificationStatus === "PRIMARY_RUNNING") {
-            alerts.push('<div class="alert is-info"><strong>IGEPREV · etapa 1 de 2:</strong> pesquisando os nomes no índice oficial.</div>');
+            alerts.push(`<div class="alert is-info"><strong>${escapeHtml(sourceLabel)} · etapa 1 de 2:</strong> preparando a base oficial local.</div>`);
           } else if (verificationStatus === "FULL_RUNNING") {
             const count = total ? ` ${processed} de ${total} edições conferidas.` : " Preparando a listagem completa.";
-            alerts.push(`<div class="alert is-info"><strong>IGEPREV · etapa 2 de 2:</strong> conferindo os nomes sem conclusão em todas as edições oficiais.${escapeHtml(count)}</div>`);
+            const detail = source.verification_message || `Conferindo as edições oficiais.${count}`;
+            alerts.push(`<div class="alert is-info"><strong>${escapeHtml(sourceLabel)} · etapa 2 de 2:</strong> ${escapeHtml(detail)}</div>`);
           } else if (verificationStatus === "COMPLETED") {
-            alerts.push(`<div class="alert is-success"><strong>Conferência previdenciária concluída:</strong> ${escapeHtml(source.verification_message || "todas as edições oficiais do período foram verificadas.")}</div>`);
+            alerts.push(`<div class="alert is-success"><strong>${escapeHtml(sourceLabel)} · conferência concluída:</strong> ${escapeHtml(source.verification_message || "todas as edições oficiais do período foram verificadas.")}</div>`);
           } else if (verificationStatus === "NOT_REQUIRED") {
             alerts.push(`<div class="alert is-success"><strong>Conferência previdenciária:</strong> ${escapeHtml(source.verification_message || "todos os nomes já receberam conclusão na pesquisa principal.")}</div>`);
           } else if (verificationStatus === "INCOMPLETE") {

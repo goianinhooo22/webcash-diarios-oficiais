@@ -397,6 +397,18 @@ class SearchRepository:
                 .count()
             )
 
+        # A barra representa o avanço total da pesquisa. Etapas internas de uma
+        # nova fonte nunca podem fazê-la andar para trás.
+        if "progress_percentage" in kwargs:
+            requested_progress = max(
+                0,
+                min(100, int(kwargs["progress_percentage"] or 0)),
+            )
+            kwargs["progress_percentage"] = max(
+                int(search.progress_percentage or 0),
+                requested_progress,
+            )
+
         for key, value in kwargs.items():
             setattr(search, key, value)
         search.updated_at = datetime.now()

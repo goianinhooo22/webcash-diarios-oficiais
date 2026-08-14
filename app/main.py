@@ -11,6 +11,7 @@ from app.core.tls import configure_system_trust_store
 from app.database.repositories.search_repository import SearchRepository
 from app.database.session import configure_database
 from app.services.search_coordinator import search_coordinator
+from app.services.edition_text_index import get_shared_edition_text_index
 
 configure_logging()
 configure_system_trust_store()
@@ -51,10 +52,12 @@ def application_ui() -> FileResponse:
 
 @app.get("/api/health")
 def health_check() -> dict[str, object]:
+    local_index = get_shared_edition_text_index()
     return {
         "status": "ok",
         "app": "diarios-oficiais-search",
         "environment": settings.environment,
         "database_migrations": "alembic",
         "tls_trust_store": "system",
+        "local_search_index": local_index.status(),
     }

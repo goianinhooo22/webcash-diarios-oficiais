@@ -1,4 +1,4 @@
-from concurrent.futures import as_completed, ThreadPoolExecutor
+from concurrent.futures import as_completed, ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import date, datetime
 import hashlib
 import re
@@ -17,10 +17,11 @@ from app.core.exceptions import SourceStructureChangedError
 from app.core.config import settings
 from app.database.repositories.search_repository import SearchRepository
 from app.database.session import database_write_lock
-from app.parsers.pdf_parser import PDFParser
+from app.parsers.pdf_parser import extract_pages_and_hash, PDFParser
 from app.services.candidate_discovery import discover_candidates, list_editions_complete
 from app.services.classification_service import ClassificationService
 from app.services.edition_content_cache import EditionContentCache
+from app.services.edition_text_index import EditionTextIndex, get_shared_edition_text_index
 from app.services.found_name_extractor import extract_found_name
 from app.services.name_matching_service import NameMatchingService
 from app.utils.names import normalize_name
@@ -32,6 +33,9 @@ class _SearchCancelled(Exception):
 
 
 _FULL_OFFICIAL_VERIFICATION_SOURCES = frozenset({"TOCANTINS_IGEPREV"})
+_LOCAL_INDEXED_OFFICIAL_SOURCES = frozenset(
+    {"TOCANTINS_SECAD", "TOCANTINS_IGEPREV"}
+)
 
 
 class SearchService:
@@ -40,8 +44,10 @@ class SearchService:
         repository: Any | None = None,
         cancel_event: Any | None = None,
         edition_cache: EditionContentCache | None = None,
+        text_index: EditionTextIndex | None = None,
     ) -> None:
         owns_repository = repository is None
+        self._owns_repository = owns_repository
         self._repository = repository or SearchRepository()
         self._cancel_event = cancel_event
         self._name_matching = NameMatchingService()
@@ -49,6 +55,15 @@ class SearchService:
         self._pdf_parser = PDFParser()
         self._edition_content_cache = edition_cache or EditionContentCache(
             enabled=owns_repository and settings.edition_cache_enabled
+        )
+        self._edition_text_index = (
+            text_index
+            if text_index is not None
+            else (
+                get_shared_edition_text_index()
+                if owns_repository
+                else EditionTextIndex(enabled=False)
+            )
         )
 
     def close(self) -> None:
@@ -437,13 +452,13 @@ class SearchService:
             adapter = get_adapter(source_code)
             physical_source_id = get_physical_source_id(source_code)
             source_update: dict[str, object] = {"status": "RUNNING"}
-            if source_code in _FULL_OFFICIAL_VERIFICATION_SOURCES:
+            if source_code in _LOCAL_INDEXED_OFFICIAL_SOURCES:
                 source_update.update(
                     verification_status="PRIMARY_RUNNING",
                     verification_processed=0,
                     verification_total=0,
                     verification_message=(
-                        "Executando a pesquisa principal do IGEPREV no índice oficial."
+                        "Preparando a pesquisa local com conferência no Diário Oficial."
                     ),
                 )
             self._repository.update_search_source(
@@ -465,6 +480,92 @@ class SearchService:
                 if task_tracking and source_tasks
                 else [(None, name) for name in names]
             )
+
+            # Fontes com conferência oficial completa usam o índice textual local
+            # como caminho principal. Isso elimina centenas de consultas remotas
+            # por nome e pesquisa todos os nomes no mesmo conjunto de edições.
+            if (
+                task_tracking
+                and source_code in _LOCAL_INDEXED_OFFICIAL_SOURCES
+                and self._edition_text_index.enabled
+                and work_items
+            ):
+                try:
+                    source_progress_start = max(
+                        progress_floor,
+                        self._overall_progress(
+                            processed_tasks,
+                            total_tasks,
+                            discovery_complete=True,
+                        ),
+                    )
+                    source_progress_end = max(
+                        source_progress_start,
+                        self._overall_progress(
+                            processed_tasks + len(work_items),
+                            total_tasks,
+                            discovery_complete=True,
+                        ),
+                    )
+                    indexed_results, indexed_edition_keys = (
+                        self._verify_unresolved_names_against_full_period(
+                            search_id=search.id,
+                            source_code=source_code,
+                            adapter=adapter,
+                            unresolved_items=[
+                                (task, name)
+                                for task, name in work_items
+                                if task is not None
+                            ],
+                            start_date=start_date,
+                            end_date=end_date,
+                            edition_cache=edition_cache,
+                            progress_start=source_progress_start,
+                            progress_end=source_progress_end,
+                        )
+                    )
+                    total_results += indexed_results
+                    edition_keys.update(indexed_edition_keys)
+                    processed_tasks += len(work_items)
+                    self._repository.update_search_source(
+                        search.id,
+                        source_code,
+                        status="COMPLETED",
+                        error_type=None,
+                        error_message=None,
+                    )
+                    self._repository.update_search(
+                        search.id,
+                        status="RUNNING",
+                        total_editions=max(initial_total_editions, len(edition_keys)),
+                        total_results=total_results,
+                        progress_percentage=max(
+                            progress_floor,
+                            self._overall_progress(
+                                processed_tasks,
+                                total_tasks,
+                                discovery_complete=True,
+                            ),
+                        ),
+                    )
+                    source_statuses.append("COMPLETED")
+                    continue
+                except _SearchCancelled:
+                    self._mark_cancelled(search.id)
+                    return
+                except Exception as exc:
+                    # A conferência tradicional continua disponível como última
+                    # proteção caso o índice local fique indisponível.
+                    self._repository.update_search_source(
+                        search.id,
+                        source_code,
+                        status="RUNNING",
+                        verification_status="INCOMPLETE",
+                        verification_message=(
+                            "Índice local indisponível; retomando a pesquisa oficial tradicional. "
+                            f"Motivo: {exc}"
+                        ),
+                    )
 
             discovery_workers = max(1, settings.search_discovery_workers)
             for batch_start in range(0, len(work_items), discovery_workers):
@@ -684,6 +785,8 @@ class SearchService:
                                 start_date=start_date,
                                 end_date=end_date,
                                 edition_cache=edition_cache,
+                                progress_start=95,
+                                progress_end=99,
                             )
                         )
                         total_results += verified_results
@@ -789,6 +892,388 @@ class SearchService:
         start_date: datetime,
         end_date: datetime,
         edition_cache: dict[str, tuple[list[dict[str, object]], str]],
+        progress_start: int = 5,
+        progress_end: int = 99,
+    ) -> tuple[int, set[str]]:
+        if not self._edition_text_index.enabled:
+            return self._verify_unresolved_names_against_full_period_sequential(
+                search_id=search_id,
+                source_code=source_code,
+                adapter=adapter,
+                unresolved_items=unresolved_items,
+                start_date=start_date,
+                end_date=end_date,
+                edition_cache=edition_cache,
+                progress_start=progress_start,
+                progress_end=progress_end,
+            )
+
+        try:
+            return self._verify_unresolved_names_with_local_index(
+                search_id=search_id,
+                source_code=source_code,
+                adapter=adapter,
+                unresolved_items=unresolved_items,
+                start_date=start_date,
+                end_date=end_date,
+                edition_cache=edition_cache,
+                progress_start=progress_start,
+                progress_end=progress_end,
+            )
+        except _SearchCancelled:
+            raise
+        except Exception as exc:
+            self._repository.update_search_source(
+                search_id,
+                source_code,
+                status="RUNNING",
+                verification_status="FULL_RUNNING",
+                verification_message=(
+                    "O índice local não pôde ser usado. A conferência oficial tradicional "
+                    f"foi acionada automaticamente. Motivo: {exc}"
+                ),
+            )
+            return self._verify_unresolved_names_against_full_period_sequential(
+                search_id=search_id,
+                source_code=source_code,
+                adapter=adapter,
+                unresolved_items=unresolved_items,
+                start_date=start_date,
+                end_date=end_date,
+                edition_cache=edition_cache,
+                progress_start=progress_start,
+                progress_end=progress_end,
+            )
+
+    def _verify_unresolved_names_with_local_index(
+        self,
+        *,
+        search_id: str,
+        source_code: str,
+        adapter: Any,
+        unresolved_items: list[tuple[Any, str]],
+        start_date: datetime,
+        end_date: datetime,
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]],
+        progress_start: int,
+        progress_end: int,
+    ) -> tuple[int, set[str]]:
+        normalized_items = [
+            (task, name, normalize_name(name))
+            for task, name in unresolved_items
+            if name and normalize_name(name)
+        ]
+        if not normalized_items:
+            return 0, set()
+
+        sentinel_task = normalized_items[0][0]
+        sentinel_person_id = str(sentinel_task.person_id)
+        self._repository.update_search_task(
+            search_id,
+            sentinel_person_id,
+            source_code,
+            status="RUNNING",
+            total_candidates=0,
+            processed_candidates=0,
+        )
+        self._repository.update_search_source(
+            search_id,
+            source_code,
+            status="RUNNING",
+            verification_status="FULL_RUNNING",
+            verification_processed=0,
+            verification_total=0,
+            verification_message="Atualizando o índice local com as edições oficiais do período.",
+        )
+        self._repository.update_search(
+            search_id,
+            status="RUNNING",
+            progress_percentage=self._source_progress(
+                0,
+                progress_start,
+                progress_end,
+            ),
+        )
+
+        candidates = list_editions_complete(adapter, start_date, end_date)
+        if not candidates:
+            raise SourceStructureChangedError(
+                "A conferência previdenciária não conseguiu listar as edições oficiais do período"
+            )
+
+        physical_source_id = get_physical_source_id(source_code)
+        candidates_by_id: dict[str, dict[str, object]] = {}
+        for raw_result in candidates:
+            metadata = adapter.normalize_metadata(raw_result)
+            external_id = str(metadata.get("edition_id") or "").strip()
+            if external_id and external_id not in candidates_by_id:
+                candidates_by_id[external_id] = raw_result
+
+        if not candidates_by_id:
+            raise SourceStructureChangedError(
+                "As edições oficiais do período não possuem identificadores válidos"
+            )
+
+        total_candidates = len(candidates_by_id)
+        edition_keys = {
+            f"{physical_source_id}:{external_id}" for external_id in candidates_by_id
+        }
+        missing_ids = self._edition_text_index.missing_edition_ids(
+            physical_source_id,
+            candidates_by_id,
+        )
+        already_indexed = total_candidates - len(missing_ids)
+
+        self._repository.update_search_task(
+            search_id,
+            sentinel_person_id,
+            source_code,
+            status="RUNNING",
+            total_candidates=total_candidates,
+            processed_candidates=already_indexed,
+        )
+        self._repository.update_search_source(
+            search_id,
+            source_code,
+            status="RUNNING",
+            verification_status="FULL_RUNNING",
+            verification_processed=already_indexed,
+            verification_total=total_candidates,
+            verification_message=(
+                f"Índice local pronto em {already_indexed} de {total_candidates} edições; "
+                f"{len(missing_ids)} edição(ões) precisam ser atualizadas."
+            ),
+        )
+        self._repository.update_search(
+            search_id,
+            status="RUNNING",
+            total_editions=total_candidates,
+            progress_percentage=self._source_progress(
+                int((already_indexed / max(1, total_candidates)) * 85),
+                progress_start,
+                progress_end,
+            ),
+        )
+
+        failures: list[str] = []
+        missing_candidates = [
+            candidates_by_id[external_id]
+            for external_id in candidates_by_id
+            if external_id in missing_ids
+        ]
+        edition_workers = max(1, settings.search_edition_workers)
+        indexed_now = 0
+
+        for batch_start in range(0, len(missing_candidates), edition_workers):
+            if self._cancel_requested(search_id):
+                raise _SearchCancelled
+
+            candidate_batch = missing_candidates[
+                batch_start : batch_start + edition_workers
+            ]
+            prefetch_errors = self._prefetch_candidate_batch(
+                source_code=source_code,
+                physical_source_id=physical_source_id,
+                candidates=candidate_batch,
+            )
+
+            for raw_result in candidate_batch:
+                if self._cancel_requested(search_id):
+                    raise _SearchCancelled
+
+                metadata = adapter.normalize_metadata(raw_result)
+                external_id = str(metadata.get("edition_id") or "").strip()
+                try:
+                    if external_id in prefetch_errors:
+                        raise prefetch_errors[external_id]
+
+                    cached = self._edition_content_cache.get(
+                        physical_source_id,
+                        external_id,
+                    )
+                    if cached is None:
+                        def download_and_extract() -> tuple[list[dict[str, Any]], str]:
+                            pdf_bytes = adapter.download_edition(external_id)
+                            if self._cancel_requested(search_id):
+                                raise _SearchCancelled
+                            pages = self._pdf_parser.extract_pages(pdf_bytes)
+                            return pages, hashlib.sha256(pdf_bytes).hexdigest()
+
+                        pages, file_hash, _cache_hit = (
+                            self._edition_content_cache.get_or_create(
+                                physical_source_id,
+                                external_id,
+                                download_and_extract,
+                            )
+                        )
+                    else:
+                        pages, file_hash = cached
+
+                    self._edition_text_index.index_edition(
+                        source_id=physical_source_id,
+                        metadata=metadata,
+                        pages=pages,
+                        file_hash=file_hash,
+                    )
+                    indexed_now += 1
+                except _SearchCancelled:
+                    raise
+                except Exception as exc:
+                    failures.append(f"edição {external_id}: {exc}")
+
+                processed = already_indexed + indexed_now + len(failures)
+                self._repository.update_search_task(
+                    search_id,
+                    sentinel_person_id,
+                    source_code,
+                    status="RUNNING",
+                    total_candidates=total_candidates,
+                    processed_candidates=min(total_candidates, processed),
+                )
+                self._repository.update_search(
+                    search_id,
+                    status="RUNNING",
+                    total_editions=total_candidates,
+                    progress_percentage=self._source_progress(
+                        min(85, int((processed / max(1, total_candidates)) * 85)),
+                        progress_start,
+                        progress_end,
+                    ),
+                )
+                if processed == total_candidates or processed % 5 == 0:
+                    self._repository.update_search_source(
+                        search_id,
+                        source_code,
+                        status="RUNNING",
+                        verification_status="FULL_RUNNING",
+                        verification_processed=min(total_candidates, processed),
+                        verification_total=total_candidates,
+                        verification_message=(
+                            f"Base local atualizada em {min(total_candidates, processed)} "
+                            f"de {total_candidates} edições oficiais."
+                        ),
+                    )
+
+        if failures:
+            raise RuntimeError(
+                f"A atualização local falhou em {len(failures)} de {total_candidates} "
+                f"edições. Primeiro erro: {failures[0]}"
+            )
+
+        if indexed_now:
+            self._edition_text_index.optimize()
+
+        self._repository.update_search_source(
+            search_id,
+            source_code,
+            status="RUNNING",
+            verification_status="FULL_RUNNING",
+            verification_processed=total_candidates,
+            verification_total=total_candidates,
+            verification_message=(
+                f"Base local atualizada. Pesquisando {len(normalized_items)} nome(s) "
+                f"em {total_candidates} edições oficiais."
+            ),
+        )
+        self._repository.update_search(
+            search_id,
+            status="RUNNING",
+            total_editions=total_candidates,
+            progress_percentage=self._source_progress(
+                90,
+                progress_start,
+                progress_end,
+            ),
+        )
+
+        matches_by_name = self._edition_text_index.find_page_matches(
+            source_id=physical_source_id,
+            names=[name for _task, name, _normalized in normalized_items],
+            start_date=start_date,
+            end_date=end_date,
+        )
+        names_by_normalized = {
+            normalized: name for _task, name, normalized in normalized_items
+        }
+        names_by_edition: dict[str, list[tuple[str, set[int]]]] = {}
+        for normalized_name, edition_pages in matches_by_name.items():
+            name = names_by_normalized.get(normalized_name)
+            if not name:
+                continue
+            for external_id, page_numbers in edition_pages.items():
+                names_by_edition.setdefault(external_id, []).append(
+                    (name, page_numbers)
+                )
+
+        saved_count = 0
+        matching_editions = sorted(names_by_edition)
+        for match_index, external_id in enumerate(matching_editions, start=1):
+            if self._cancel_requested(search_id):
+                raise _SearchCancelled
+            raw_result = candidates_by_id.get(external_id)
+            if raw_result is None:
+                continue
+            for name, page_numbers in names_by_edition[external_id]:
+                saved_count += self._process_candidate(
+                    search_id=search_id,
+                    person_name=name,
+                    source_code=source_code,
+                    adapter=adapter,
+                    raw_result=raw_result,
+                    edition_cache=edition_cache,
+                    matching_pages=page_numbers,
+                )
+            self._repository.update_search(
+                search_id,
+                status="RUNNING",
+                total_editions=total_candidates,
+                progress_percentage=self._source_progress(
+                    min(
+                        99,
+                        90 + int((match_index / max(1, len(matching_editions))) * 9),
+                    ),
+                    progress_start,
+                    progress_end,
+                ),
+            )
+
+        for task, _name, _normalized_name in normalized_items:
+            self._repository.update_search_task(
+                search_id,
+                str(task.person_id),
+                source_code,
+                status="COMPLETED",
+                error_type=None,
+                error_message=None,
+                total_candidates=total_candidates,
+                processed_candidates=total_candidates,
+            )
+
+        self._repository.update_search_source(
+            search_id,
+            source_code,
+            status="RUNNING",
+            verification_status="COMPLETED",
+            verification_processed=total_candidates,
+            verification_total=total_candidates,
+            verification_message=(
+                f"Pesquisa local concluída nas {total_candidates} edições oficiais do período."
+            ),
+        )
+        return saved_count, edition_keys
+
+    def _verify_unresolved_names_against_full_period_sequential(
+        self,
+        *,
+        search_id: str,
+        source_code: str,
+        adapter: Any,
+        unresolved_items: list[tuple[Any, str]],
+        start_date: datetime,
+        end_date: datetime,
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]],
+        progress_start: int,
+        progress_end: int,
     ) -> tuple[int, set[str]]:
         """Confere nomes sem conclusão contra todas as edições oficiais do período."""
         normalized_items = [
@@ -823,7 +1308,11 @@ class SearchService:
         self._repository.update_search(
             search_id,
             status="RUNNING",
-            progress_percentage=95,
+            progress_percentage=self._source_progress(
+                0,
+                progress_start,
+                progress_end,
+            ),
         )
 
         candidates = list_editions_complete(adapter, start_date, end_date)
@@ -857,7 +1346,11 @@ class SearchService:
             search_id,
             status="RUNNING",
             total_editions=total_candidates,
-            progress_percentage=95,
+            progress_percentage=self._source_progress(
+                0,
+                progress_start,
+                progress_end,
+            ),
         )
 
         saved_count = 0
@@ -937,9 +1430,10 @@ class SearchService:
                 status="RUNNING",
                 total_editions=total_candidates,
                 total_results=saved_count,
-                progress_percentage=min(
-                    99,
-                    95 + int((candidate_index / max(1, total_candidates)) * 4),
+                progress_percentage=self._source_progress(
+                    min(99, int((candidate_index / max(1, total_candidates)) * 99)),
+                    progress_start,
+                    progress_end,
                 ),
             )
             if candidate_index == total_candidates or candidate_index % 5 == 0:
@@ -1015,22 +1509,6 @@ class SearchService:
             if external_id:
                 unique_candidates.setdefault(external_id, candidate)
 
-        def prefetch(external_id: str) -> None:
-            adapter = get_adapter(source_code)
-
-            def download_and_extract() -> tuple[list[dict[str, Any]], str]:
-                pdf_bytes = adapter.download_edition(external_id)
-                if self._cancel_event is not None and self._cancel_event.is_set():
-                    raise _SearchCancelled
-                pages = PDFParser().extract_pages(pdf_bytes)
-                return pages, hashlib.sha256(pdf_bytes).hexdigest()
-
-            self._edition_content_cache.get_or_create(
-                physical_source_id,
-                external_id,
-                download_and_extract,
-            )
-
         errors: dict[str, Exception] = {}
         max_workers = min(
             max(1, settings.search_edition_workers),
@@ -1039,18 +1517,111 @@ class SearchService:
         if max_workers <= 1:
             return errors
 
+        # Repositórios injetados são usados pelos testes e integrações legadas.
+        # O aplicativo real separa rede (threads) de PyMuPDF (processos), pois o
+        # PyMuPDF não oferece segurança para processamento paralelo em threads.
+        if not self._owns_repository:
+            def prefetch(external_id: str) -> None:
+                adapter = get_adapter(source_code)
+
+                def download_and_extract() -> tuple[list[dict[str, Any]], str]:
+                    pdf_bytes = adapter.download_edition(external_id)
+                    if self._cancel_event is not None and self._cancel_event.is_set():
+                        raise _SearchCancelled
+                    pages = PDFParser().extract_pages(pdf_bytes)
+                    return pages, hashlib.sha256(pdf_bytes).hexdigest()
+
+                self._edition_content_cache.get_or_create(
+                    physical_source_id,
+                    external_id,
+                    download_and_extract,
+                )
+
+            with ThreadPoolExecutor(
+                max_workers=max_workers,
+                thread_name_prefix="webcash-edition",
+            ) as executor:
+                futures = {
+                    executor.submit(prefetch, external_id): external_id
+                    for external_id in unique_candidates
+                }
+                for future in as_completed(futures):
+                    external_id = futures[future]
+                    try:
+                        future.result()
+                    except Exception as exc:
+                        errors[external_id] = exc
+            return errors
+
+        missing_ids = [
+            external_id
+            for external_id in unique_candidates
+            if self._edition_content_cache.get(physical_source_id, external_id) is None
+        ]
+        if not missing_ids:
+            return errors
+
+        def download(external_id: str) -> bytes:
+            adapter = get_adapter(source_code)
+            pdf_bytes = adapter.download_edition(external_id)
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                raise _SearchCancelled
+            return pdf_bytes
+
+        downloaded: dict[str, bytes] = {}
         with ThreadPoolExecutor(
-            max_workers=max_workers,
-            thread_name_prefix="webcash-edition",
+            max_workers=min(max_workers, len(missing_ids)),
+            thread_name_prefix="webcash-download",
         ) as executor:
             futures = {
-                executor.submit(prefetch, external_id): external_id
-                for external_id in unique_candidates
+                executor.submit(download, external_id): external_id
+                for external_id in missing_ids
             }
             for future in as_completed(futures):
                 external_id = futures[future]
                 try:
-                    future.result()
+                    downloaded[external_id] = future.result()
+                except Exception as exc:
+                    errors[external_id] = exc
+
+        if not downloaded:
+            return errors
+
+        pdf_workers = min(
+            max(1, settings.search_pdf_workers),
+            len(downloaded),
+        )
+        if pdf_workers == 1:
+            for external_id, pdf_bytes in downloaded.items():
+                try:
+                    pages, file_hash = extract_pages_and_hash(pdf_bytes)
+                    self._edition_content_cache.put(
+                        physical_source_id,
+                        external_id,
+                        pages,
+                        file_hash,
+                    )
+                except Exception as exc:
+                    errors[external_id] = exc
+            return errors
+
+        with ProcessPoolExecutor(
+            max_workers=pdf_workers,
+        ) as executor:
+            futures = {
+                executor.submit(extract_pages_and_hash, pdf_bytes): external_id
+                for external_id, pdf_bytes in downloaded.items()
+            }
+            for future in as_completed(futures):
+                external_id = futures[future]
+                try:
+                    pages, file_hash = future.result()
+                    self._edition_content_cache.put(
+                        physical_source_id,
+                        external_id,
+                        pages,
+                        file_hash,
+                    )
                 except Exception as exc:
                     errors[external_id] = exc
         return errors
@@ -1146,6 +1717,14 @@ class SearchService:
             return min(95, max(5, int(5 + (completed_fraction * 90))))
         return min(94, max(2, int(2 + (completed_fraction * 93))))
 
+    @staticmethod
+    def _source_progress(phase: int, progress_start: int, progress_end: int) -> int:
+        """Converte o avanço interno de uma fonte para a faixa total da pesquisa."""
+        safe_start = max(0, min(99, int(progress_start)))
+        safe_end = max(safe_start, min(99, int(progress_end)))
+        safe_phase = max(0, min(100, int(phase)))
+        return safe_start + int(((safe_end - safe_start) * safe_phase) / 100)
+
     def _cancel_requested(self, search_id: str) -> bool:
         if self._cancel_event is not None and self._cancel_event.is_set():
             return True
@@ -1188,6 +1767,7 @@ class SearchService:
         adapter: Any,
         raw_result: dict[str, object],
         edition_cache: dict[str, tuple[list[dict[str, object]], str]],
+        matching_pages: set[int] | None = None,
     ) -> int:
         metadata = adapter.normalize_metadata(raw_result)
         external_edition_id = metadata.get("edition_id")
@@ -1235,6 +1815,9 @@ class SearchService:
         for page in pages:
             if self._cancel_requested(search_id):
                 raise _SearchCancelled
+            page_number_value = int(page.get("page") or 0)
+            if matching_pages is not None and page_number_value not in matching_pages:
+                continue
             page_text = str(page.get("text") or "")
             excerpts = self._find_excerpts(page_text, normalized_person)
             if not excerpts:

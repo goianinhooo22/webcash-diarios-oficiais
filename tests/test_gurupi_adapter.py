@@ -101,7 +101,7 @@ def test_resolve_pdf_url_rejects_redirect_without_location(monkeypatch) -> None:
         def raise_for_status(self) -> None:
             return None
 
-    monkeypatch.setattr("app.adapters.gurupi.diario.requests.get", lambda *args, **kwargs: FakeResponse())
+    monkeypatch.setattr("app.adapters.gurupi.diario.http_get", lambda *args, **kwargs: FakeResponse())
 
     with pytest.raises(SourceStructureChangedError, match="Location"):
         adapter._resolve_pdf_url(
