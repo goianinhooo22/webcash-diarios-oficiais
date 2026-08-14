@@ -33,7 +33,7 @@ async def lifespan(_: FastAPI):
         search_coordinator.shutdown()
 
 
-app = FastAPI(title="Diários Oficiais Search", version="0.2.0-beta", lifespan=lifespan)
+app = FastAPI(title="Diários Oficiais Search", version="0.3.0-beta", lifespan=lifespan)
 
 app.include_router(searches.router, prefix="/api")
 app.include_router(gurupi_bulk.router, prefix="/api")

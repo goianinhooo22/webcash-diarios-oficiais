@@ -1,11 +1,11 @@
-# WebCash 0.2 Beta Test
+# WebCash 0.3 Beta Test
 
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
 
 ## Pesquisas simultâneas
 
-Você pode iniciar uma nova pesquisa enquanto outra continua. A versão 0.2 executa
+Você pode iniciar uma nova pesquisa enquanto outra continua. A versão 0.3 executa
 até três pesquisas ao mesmo tempo e mantém as demais em uma fila segura. Cada
 pesquisa pode ser acompanhada ou interrompida separadamente pelo histórico.
 
@@ -13,6 +13,16 @@ Em listas grandes, a porcentagem representa o andamento geral. A linha ao lado
 da barra mostra o nome e a edição que estão sendo processados naquele momento.
 Por isso, o percentual pode permanecer igual enquanto várias edições do mesmo
 nome são analisadas; o movimento da barra indica que o trabalho continua ativo.
+
+## Servidor local de pesquisa
+
+A versão 0.3 reorganizou o mecanismo de pesquisa do servidor local. O WebCash cria
+um índice textual das edições oficiais já processadas e reutiliza essa base nas
+consultas seguintes. Os sites e documentos oficiais continuam sendo a origem das
+informações, e o sistema mantém a pesquisa tradicional como alternativa segura.
+
+A primeira consulta a edições ainda não armazenadas pode demorar mais. Depois de
+indexadas, essas edições podem ser consultadas novamente com muito mais rapidez.
 
 ## Como iniciar no Windows
 
