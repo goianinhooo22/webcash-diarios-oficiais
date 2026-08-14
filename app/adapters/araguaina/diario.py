@@ -20,7 +20,7 @@ class AraguainaDiarioAdapter(BaseDiarioAdapter):
     storage_base_url = "https://api-araguaina.barcodigital.com.br/arquivo/"
     search_path = "/publico/site-institucional/busca"
     calendar_path = "/publico/diario/calendario"
-    user_agent = "WebCash-DiariosOficiais/0.3.1 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.3.2 (+auditoria de publicacoes oficiais)"
 
     def get_source_info(self) -> dict[str, object]:
         return {

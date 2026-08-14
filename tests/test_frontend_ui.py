@@ -51,32 +51,54 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "notifyError = true" in content
     assert "pesquisa continua protegida em segundo plano" in content
     assert "resumeCurrentSearch" in content
-    assert "0.3.1 Beta Test" in content
+    assert "0.3.2 Beta Test" in content
+    assert "https://w.app/hlwnqp" in content
+    assert "Envie um print ou vídeo pelo WhatsApp" in content
 
 
-def test_application_is_identified_as_beta_031() -> None:
-    assert app.version == "0.3.1-beta"
+def test_application_is_identified_as_beta_032() -> None:
+    assert app.version == "0.3.2-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:
     project_root = FRONTEND_INDEX.parent.parent
-    batch_file = project_root / "iniciar_webcash.bat"
+    batch_file = project_root / "INICIAR WEBCASH.bat"
     powershell_file = project_root / "scripts" / "start_webcash.ps1"
 
     assert batch_file.is_file()
     assert powershell_file.is_file()
 
-    batch_content = batch_file.read_text(encoding="utf-8")
-    powershell_content = powershell_file.read_text(encoding="utf-8")
+    batch_content = batch_file.read_text(encoding="utf-8-sig")
+    powershell_content = powershell_file.read_text(encoding="utf-8-sig")
 
     assert "start_webcash.ps1" in batch_content
     assert '"-m", "venv"' in powershell_content
     assert "pip install" in powershell_content
+    assert "python.org/ftp/python" in powershell_content
+    assert "Get-AuthenticodeSignature" in powershell_content
+    assert "InstallAllUsers=0" in powershell_content
+    assert "Include_pip=1" in powershell_content
+    assert "CreateShortcut" in powershell_content
+    assert "WebCash.lnk" in powershell_content
     assert "Copy-Item" in powershell_content
     assert ".env.example" in powershell_content
     assert "scripts\\init_db.py" in powershell_content
     assert "uvicorn app.main:app" in powershell_content
     assert "127.0.0.1" in powershell_content
+
+
+def test_windows_starter_uses_windows_safe_line_endings_and_encoding() -> None:
+    project_root = FRONTEND_INDEX.parent.parent
+    batch_bytes = (project_root / "INICIAR WEBCASH.bat").read_bytes()
+    powershell_bytes = (project_root / "scripts" / "start_webcash.ps1").read_bytes()
+
+    assert batch_bytes.startswith(b"@echo off\r\n")
+    assert all(
+        index > 0 and batch_bytes[index - 1] == 0x0D
+        for index, byte in enumerate(batch_bytes)
+        if byte == 0x0A
+    )
+    assert powershell_bytes.startswith(b"\xef\xbb\xbf")
 
 
 def test_beta_environment_enables_every_implemented_scope() -> None:
