@@ -1,6 +1,10 @@
 from datetime import datetime
 
-from app.services.candidate_discovery import build_name_query_variants, discover_candidates
+from app.services.candidate_discovery import (
+    build_name_query_variants,
+    discover_candidates,
+    list_editions_complete,
+)
 
 
 class FakeAdapter:
@@ -73,3 +77,22 @@ def test_large_window_does_not_trigger_synchronous_full_pdf_scan():
 
     assert results == []
     assert adapter.list_calls == []
+
+
+def test_complete_edition_listing_splits_long_period_and_deduplicates():
+    adapter = FakeAdapter(
+        dated_editions=[{"edition_id": "123"}, {"edition_id": "123"}]
+    )
+
+    results = list_editions_complete(
+        adapter,
+        datetime(2026, 3, 13),
+        datetime(2026, 5, 2),
+        chunk_days=31,
+    )
+
+    assert results == [{"edition_id": "123"}]
+    assert adapter.list_calls == [
+        ("13/03/2026", "12/04/2026"),
+        ("13/04/2026", "02/05/2026"),
+    ]

@@ -9,6 +9,9 @@ from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.tls import configure_system_trust_store
 from app.database.repositories.search_repository import SearchRepository
+from app.database.session import configure_database
+from app.services.search_coordinator import search_coordinator
+from app.services.edition_text_index import get_shared_edition_text_index
 
 configure_logging()
 configure_system_trust_store()
@@ -18,11 +21,19 @@ FRONTEND_INDEX = Path(__file__).resolve().parent.parent / "frontend" / "index.ht
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    SearchRepository().recover_interrupted_searches()
-    yield
+    configure_database()
+    repository = SearchRepository()
+    try:
+        repository.recover_interrupted_searches()
+    finally:
+        repository.close()
+    try:
+        yield
+    finally:
+        search_coordinator.shutdown()
 
 
-app = FastAPI(title="Diários Oficiais Search", version="0.2.0-beta", lifespan=lifespan)
+app = FastAPI(title="Diários Oficiais Search", version="0.3.0-beta", lifespan=lifespan)
 
 app.include_router(searches.router, prefix="/api")
 app.include_router(gurupi_bulk.router, prefix="/api")
@@ -41,10 +52,12 @@ def application_ui() -> FileResponse:
 
 @app.get("/api/health")
 def health_check() -> dict[str, object]:
+    local_index = get_shared_edition_text_index()
     return {
         "status": "ok",
         "app": "diarios-oficiais-search",
         "environment": settings.environment,
         "database_migrations": "alembic",
         "tls_trust_store": "system",
+        "local_search_index": local_index.status(),
     }

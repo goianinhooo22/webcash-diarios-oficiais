@@ -2,8 +2,15 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+import hashlib
 
 import pymupdf
+
+
+def extract_pages_and_hash(pdf_bytes: bytes) -> tuple[list[dict[str, Any]], str]:
+    """Picklable worker entry point used by ProcessPoolExecutor on Windows."""
+    pages = PDFParser().extract_pages(pdf_bytes)
+    return pages, hashlib.sha256(pdf_bytes).hexdigest()
 
 
 class PDFParser:

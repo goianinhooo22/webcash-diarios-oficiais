@@ -2,19 +2,15 @@ from datetime import date
 import csv
 import io
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services.coverage_service import build_coverage_summary, resolve_requested_sources
+from app.services.search_coordinator import search_coordinator
 from app.services.search_service import SearchService
 
 router = APIRouter(prefix="/searches", tags=["searches"])
-
-
-def _run_search_in_background(search_id: str) -> None:
-    SearchService().run_search(search_id)
-
 
 class PersonInput(BaseModel):
     name: str
@@ -41,6 +37,57 @@ class SearchCreateRequest(BaseModel):
 def _serialize_search(search: object) -> dict[str, object]:
     status = str(getattr(search, "status", "") or "")
     tasks = list(getattr(search, "tasks", None) or [])
+    task_statuses = [str(getattr(task, "status", "") or "") for task in tasks]
+    finished_tasks = sum(
+        task_status in {"COMPLETED", "FAILED"}
+        for task_status in task_statuses
+    )
+    running_task = next(
+        (task for task in tasks if str(getattr(task, "status", "")) == "RUNNING"),
+        None,
+    )
+    total_tasks = len(tasks)
+    total_sources = int(getattr(search, "total_sources", 0) or 0)
+
+    if status == "CANCEL_REQUESTED":
+        progress_detail = "Encerrando a etapa atual com segurança..."
+    elif status == "PENDING":
+        progress_detail = "Aguardando o início da pesquisa..."
+    elif (
+        status == "RUNNING"
+        and total_tasks
+        and finished_tasks >= total_tasks - 1
+        and int(getattr(search, "progress_percentage", 0) or 0) >= 95
+    ):
+        total_candidates = int(getattr(running_task, "total_candidates", 0) or 0)
+        processed_candidates = int(getattr(running_task, "processed_candidates", 0) or 0)
+        if total_candidates:
+            progress_detail = (
+                "Conferindo casos sem conclusão em todas as edições oficiais · "
+                f"edição {min(total_candidates, processed_candidates + 1)} de {total_candidates}"
+            )
+        else:
+            progress_detail = "Preparando a conferência previdenciária completa..."
+    elif status == "RUNNING" and total_tasks:
+        current_task = min(total_tasks, finished_tasks + 1)
+        unit = "nome" if total_sources <= 1 else "etapa de nome e convênio"
+        total_candidates = int(getattr(running_task, "total_candidates", 0) or 0)
+        processed_candidates = int(getattr(running_task, "processed_candidates", 0) or 0)
+        if total_candidates > 0:
+            current_candidate = min(total_candidates, processed_candidates + 1)
+            progress_detail = (
+                f"Analisando {unit} {current_task} de {total_tasks} · "
+                f"edição {current_candidate} de {total_candidates}"
+            )
+        else:
+            progress_detail = (
+                f"Consultando o portal oficial · {unit} {current_task} de {total_tasks}"
+            )
+    elif status == "RUNNING":
+        progress_detail = "Preparando a consulta às fontes oficiais..."
+    else:
+        progress_detail = None
+
     return {
         "search_id": getattr(search, "id", None),
         "status": getattr(search, "status", None),
@@ -48,10 +95,19 @@ def _serialize_search(search: object) -> dict[str, object]:
         "end_date": getattr(search, "end_date", None),
         "created_at": getattr(search, "created_at", None),
         "updated_at": getattr(search, "updated_at", None),
-        "total_sources": getattr(search, "total_sources", 0),
+        "total_sources": total_sources,
         "total_editions": getattr(search, "total_editions", 0),
         "total_results": getattr(search, "total_results", 0),
         "progress_percentage": getattr(search, "progress_percentage", 0),
+        "progress_detail": progress_detail,
+        "completed_tasks": finished_tasks,
+        "total_tasks": total_tasks,
+        "current_processed_editions": int(
+            getattr(running_task, "processed_candidates", 0) or 0
+        ),
+        "current_total_editions": int(
+            getattr(running_task, "total_candidates", 0) or 0
+        ),
         "can_resume": status in {"CANCELLED", "PARTIAL", "FAILED"}
         and any(str(getattr(task, "status", "")) != "COMPLETED" for task in tasks),
     }
@@ -64,6 +120,10 @@ def _serialize_source(source: object) -> dict[str, object]:
         "status": getattr(source, "status", None),
         "error_type": getattr(source, "error_type", None),
         "error_message": getattr(source, "error_message", None),
+        "verification_status": getattr(source, "verification_status", None),
+        "verification_processed": getattr(source, "verification_processed", 0),
+        "verification_total": getattr(source, "verification_total", 0),
+        "verification_message": getattr(source, "verification_message", None),
         "processed_at": getattr(source, "processed_at", None),
     }
 
@@ -161,7 +221,7 @@ def _build_csv_content(rows: list[dict[str, object]]) -> str:
 
 
 @router.post("", status_code=202)
-def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTasks) -> dict[str, object]:
+def create_search(payload: SearchCreateRequest) -> dict[str, object]:
     if not payload.resolved_names:
         raise HTTPException(status_code=400, detail="At least one name is required")
 
@@ -176,14 +236,29 @@ def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTask
     effective_payload = payload.model_copy(update={"sources": resolved_sources})
     service = SearchService()
     try:
-        search = service.create_search(effective_payload, run_processing=False)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            search = service.create_search(effective_payload, run_processing=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        search_id = str(search.id)
+        data = _serialize_search(search)
+        data["sources"] = [
+            _serialize_source(item) for item in service.get_search_sources(search_id)
+        ]
+    finally:
+        service.close()
 
-    background_tasks.add_task(_run_search_in_background, str(search.id))
+    if not search_coordinator.submit(search_id):
+        failure_service = SearchService()
+        try:
+            failure_service.fail_search(
+                search_id,
+                RuntimeError("A pesquisa não pôde entrar na fila protegida"),
+            )
+        finally:
+            failure_service.close()
+        raise HTTPException(status_code=409, detail="Esta pesquisa já está em execução")
 
-    data = _serialize_search(search)
-    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(str(search.id))]
     data["coverage"] = build_coverage_summary(
         start_date=payload.start_date,
         end_date=payload.end_date,
@@ -191,9 +266,9 @@ def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTask
         mode=coverage_mode,
     )
     data["message"] = (
-        "Pesquisa iniciada em todos os convênios implementados e habilitados."
+        "Pesquisa iniciada em todos os convênios implementados e habilitados. Você pode iniciar outra pesquisa enquanto esta continua."
         if payload.unknown_convenio
-        else "Pesquisa iniciada nas fontes selecionadas."
+        else "Pesquisa iniciada nas fontes selecionadas. Você pode iniciar outra pesquisa enquanto esta continua."
     )
     return data
 
@@ -201,49 +276,73 @@ def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTask
 @router.get("")
 def list_searches() -> list[dict[str, object]]:
     service = SearchService()
-    return [_serialize_search(search) for search in service.list_searches()]
+    try:
+        return [_serialize_search(search) for search in service.list_searches()]
+    finally:
+        service.close()
 
 
 @router.get("/{search_id}")
 def get_search(search_id: str) -> dict[str, object]:
     service = SearchService()
-    search = service.get_search(search_id)
-    if search is None:
-        raise HTTPException(status_code=404, detail="Search not found")
-    data = _serialize_search(search)
-    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
-    return data
+    try:
+        search = service.get_search(search_id)
+        if search is None:
+            raise HTTPException(status_code=404, detail="Search not found")
+        data = _serialize_search(search)
+        data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
+        return data
+    finally:
+        service.close()
 
 
 @router.post("/{search_id}/cancel")
 def cancel_search(search_id: str) -> dict[str, object]:
+    try:
+        search_coordinator.request_cancel(search_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Pesquisa não encontrada") from exc
+
     service = SearchService()
-    if service.get_search(search_id) is None:
-        raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
-    search = service.request_cancel(search_id)
-    data = _serialize_search(search)
-    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
-    data["message"] = (
-        "Interrupção solicitada. A etapa atual será encerrada com segurança."
-        if str(getattr(search, "status", "")) == "CANCEL_REQUESTED"
-        else "A pesquisa já estava encerrada."
-    )
-    return data
+    try:
+        search = service.get_search(search_id)
+        if search is None:
+            raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
+        data = _serialize_search(search)
+        data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
+        data["message"] = (
+            "Interrupção solicitada. A etapa atual será encerrada com segurança sem bloquear outras pesquisas."
+            if str(getattr(search, "status", "")) == "CANCEL_REQUESTED"
+            else "A pesquisa foi interrompida e os resultados encontrados foram preservados."
+        )
+        return data
+    finally:
+        service.close()
 
 
 @router.post("/{search_id}/resume", status_code=202)
-def resume_search(search_id: str, background_tasks: BackgroundTasks) -> dict[str, object]:
-    service = SearchService()
-    if service.get_search(search_id) is None:
-        raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
-    try:
-        search = service.prepare_resume(search_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+def resume_search(search_id: str) -> dict[str, object]:
+    if search_coordinator.is_running(search_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A etapa anterior ainda está sendo encerrada. Aguarde alguns segundos e tente retomar novamente.",
+        )
 
-    background_tasks.add_task(_run_search_in_background, search_id)
-    data = _serialize_search(search)
-    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
+    service = SearchService()
+    try:
+        if service.get_search(search_id) is None:
+            raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
+        try:
+            search = service.prepare_resume(search_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        data = _serialize_search(search)
+        data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
+    finally:
+        service.close()
+
+    if not search_coordinator.submit(search_id):
+        raise HTTPException(status_code=409, detail="Esta pesquisa já está em execução")
     data["message"] = (
         "Pesquisa retomada com segurança. Etapas concluídas e resultados salvos serão preservados."
     )
@@ -254,39 +353,48 @@ def resume_search(search_id: str, background_tasks: BackgroundTasks) -> dict[str
 def delete_search(search_id: str) -> dict[str, object]:
     service = SearchService()
     try:
-        deleted = service.delete_search(search_id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="Interrompa a pesquisa e aguarde o encerramento antes de excluí-la.",
-        ) from exc
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
-    return {"deleted": True, "search_id": search_id}
+        try:
+            deleted = service.delete_search(search_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Interrompa a pesquisa e aguarde o encerramento antes de excluí-la.",
+            ) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Pesquisa não encontrada")
+        return {"deleted": True, "search_id": search_id}
+    finally:
+        service.close()
 
 
 @router.get("/{search_id}/results")
 def get_search_results(search_id: str) -> dict[str, object]:
     service = SearchService()
-    search = service.get_search(search_id)
-    if search is None:
-        raise HTTPException(status_code=404, detail="Search not found")
-    results = service.list_results(search_id)
-    search_data = _serialize_search(search)
-    search_data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
-    return {
-        "search": search_data,
-        "results": [_serialize_result(result) for result in results],
-    }
+    try:
+        search = service.get_search(search_id)
+        if search is None:
+            raise HTTPException(status_code=404, detail="Search not found")
+        results = service.list_results(search_id)
+        search_data = _serialize_search(search)
+        search_data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
+        return {
+            "search": search_data,
+            "results": [_serialize_result(result) for result in results],
+        }
+    finally:
+        service.close()
 
 
 @router.get("/{search_id}/report.csv")
 def download_search_report(search_id: str) -> StreamingResponse:
     service = SearchService()
     try:
-        rows = service.build_report_rows(search_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        try:
+            rows = service.build_report_rows(search_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        service.close()
 
     content = _build_csv_content(rows)
 

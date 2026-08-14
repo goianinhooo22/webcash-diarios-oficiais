@@ -69,8 +69,10 @@ def test_search_can_be_cancelled_and_deleted_with_related_rows() -> None:
     assert cancelled.status == "CANCEL_REQUESTED"
     assert repository.is_cancel_requested(search_id) is True
 
-    repository.update_search_source(search_id, "GURUPI_PREF", status="CANCELLED")
-    repository.update_search(search_id, status="CANCELLED")
+    cancelled = repository.finalize_search_cancel(search_id)
+    assert cancelled.status == "CANCELLED"
+    assert repository.get_search_sources(search_id)[0].status == "CANCELLED"
+    assert repository.get_search_tasks(search_id)[0].status == "CANCELLED"
     assert repository.delete_search(search_id) is True
     assert repository.get_search(search_id) is None
     assert repository.get_search_sources(search_id) == []
@@ -97,6 +99,24 @@ def test_search_left_running_by_restart_is_recovered_as_cancelled() -> None:
     source = repository.get_search_sources(search_id)[0]
     assert source.status == "CANCELLED"
     assert source.error_type == "APPLICATION_RESTARTED"
+
+
+def test_search_progress_never_moves_backwards() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    search = repository.create_search(
+        names=["Maria Costa"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        source_codes=["TOCANTINS_SECAD", "TOCANTINS_IGEPREV"],
+    )
+
+    repository.update_search(search.id, status="RUNNING", progress_percentage=49)
+    repository.update_search(search.id, status="RUNNING", progress_percentage=5)
+
+    assert repository.get_search(search.id).progress_percentage == 49
 
 
 def test_resume_preserves_completed_name_and_resets_only_pending_work() -> None:
@@ -130,13 +150,13 @@ def test_resume_preserves_completed_name_and_resets_only_pending_work() -> None:
         processed_candidates=1,
     )
     repository.update_search_source(search.id, "GURUPI_PREF", status="CANCELLED")
-    repository.update_search(search.id, status="CANCELLED", progress_percentage=50)
+    repository.update_search(search.id, status="CANCELLED", progress_percentage=60)
 
     resumed = repository.prepare_search_resume(search.id)
     resumed_tasks = repository.get_search_tasks(search.id)
 
     assert resumed.status == "PENDING"
-    assert resumed.progress_percentage == 50
+    assert resumed.progress_percentage == 60
     assert [task.status for task in resumed_tasks] == ["COMPLETED", "PENDING"]
     assert resumed_tasks[0].processed_candidates == 2
     assert resumed_tasks[1].processed_candidates == 0

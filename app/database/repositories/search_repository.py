@@ -40,12 +40,24 @@ _EFFECT_PRIORITY = {
     "REVERSED": 8,
     "GRANTED": 8,
     "REQUESTED": 9,
+    "DEATH_RECORDED": 10,
 }
 
 
 class SearchRepository:
     def __init__(self, session: Any | None = None) -> None:
+        self._owns_session = session is None
         self._session: Session = session or SessionLocal()
+
+    def close(self) -> None:
+        if self._owns_session:
+            self._session.close()
+
+    def commit_pending(self) -> None:
+        self._session.commit()
+
+    def rollback_pending(self) -> None:
+        self._session.rollback()
 
     def ensure_source(self, source_info: dict[str, object]) -> Source:
         source_id = str(source_info.get("id") or source_info.get("code") or "").strip()
@@ -385,6 +397,18 @@ class SearchRepository:
                 .count()
             )
 
+        # A barra representa o avanço total da pesquisa. Etapas internas de uma
+        # nova fonte nunca podem fazê-la andar para trás.
+        if "progress_percentage" in kwargs:
+            requested_progress = max(
+                0,
+                min(100, int(kwargs["progress_percentage"] or 0)),
+            )
+            kwargs["progress_percentage"] = max(
+                int(search.progress_percentage or 0),
+                requested_progress,
+            )
+
         for key, value in kwargs.items():
             setattr(search, key, value)
         search.updated_at = datetime.now()
@@ -399,6 +423,39 @@ class SearchRepository:
             search.status = "CANCEL_REQUESTED"
             search.updated_at = datetime.now()
             self._session.commit()
+        return search
+
+    def finalize_search_cancel(self, search_id: str) -> Search:
+        search = self.get_search(search_id)
+        if search is None:
+            raise ValueError(f"Search {search_id} not found")
+        if str(search.status) not in {"PENDING", "RUNNING", "CANCEL_REQUESTED"}:
+            return search
+
+        active_statuses = {"PENDING", "RUNNING", "CANCEL_REQUESTED"}
+        self._session.query(SearchTask).filter(
+            SearchTask.search_id == search_id,
+            SearchTask.status.in_(active_statuses),
+        ).update(
+            {
+                SearchTask.status: "CANCELLED",
+                SearchTask.processed_at: datetime.now(),
+            },
+            synchronize_session=False,
+        )
+        self._session.query(SearchSource).filter(
+            SearchSource.search_id == search_id,
+            SearchSource.status.in_(active_statuses),
+        ).update(
+            {
+                SearchSource.status: "CANCELLED",
+                SearchSource.processed_at: datetime.now(),
+            },
+            synchronize_session=False,
+        )
+        search.status = "CANCELLED"
+        search.updated_at = datetime.now()
+        self._session.commit()
         return search
 
     def prepare_search_resume(self, search_id: str) -> Search:
@@ -459,7 +516,10 @@ class SearchRepository:
         if search is None:
             self._session.rollback()
             raise ValueError("Pesquisa não encontrada")
-        search.progress_percentage = int((completed_tasks / max(1, total_tasks)) * 100)
+        search.progress_percentage = max(
+            int(search.progress_percentage or 0),
+            int((completed_tasks / max(1, total_tasks)) * 100),
+        )
         search.total_results = (
             self._session.query(SearchResult)
             .filter(SearchResult.search_id == search_id)
@@ -489,7 +549,7 @@ class SearchRepository:
         )
         self._session.query(SearchTask).filter(
             SearchTask.search_id.in_(search_ids),
-            SearchTask.status == "RUNNING",
+            SearchTask.status.in_(active_statuses),
         ).update(
             {
                 SearchTask.status: "CANCELLED",
@@ -548,6 +608,10 @@ class SearchRepository:
         status: str,
         error_type: str | None = None,
         error_message: str | None = None,
+        verification_status: str | None = None,
+        verification_processed: int | None = None,
+        verification_total: int | None = None,
+        verification_message: str | None = None,
     ) -> SearchSource:
         item = (
             self._session.query(SearchSource)
@@ -559,6 +623,14 @@ class SearchRepository:
         item.status = status
         item.error_type = error_type
         item.error_message = error_message[:1000] if error_message else None
+        if verification_status is not None:
+            item.verification_status = verification_status
+        if verification_processed is not None:
+            item.verification_processed = verification_processed
+        if verification_total is not None:
+            item.verification_total = verification_total
+        if verification_message is not None:
+            item.verification_message = verification_message[:1000]
         item.processed_at = datetime.now()
         self._session.commit()
         return item

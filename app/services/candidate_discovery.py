@@ -1,11 +1,39 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 
 _NAME_PARTICLES = {"DE", "DA", "DO", "DAS", "DOS", "E"}
 DEFAULT_LOCAL_FALLBACK_MAX_DAYS = 31
+
+
+def list_editions_complete(
+    adapter: Any,
+    start_date: datetime,
+    end_date: datetime,
+    *,
+    chunk_days: int = DEFAULT_LOCAL_FALLBACK_MAX_DAYS,
+) -> list[dict[str, object]]:
+    """Lista todo o período em blocos para contornar limites do portal oficial."""
+    if start_date > end_date:
+        return []
+
+    discovered: list[dict[str, object]] = []
+    seen: set[str] = set()
+    cursor = start_date
+    safe_chunk_days = max(1, chunk_days)
+
+    while cursor <= end_date:
+        chunk_end = min(end_date, cursor + timedelta(days=safe_chunk_days - 1))
+        dated_editions = adapter.list_editions(
+            cursor.strftime("%d/%m/%Y"),
+            chunk_end.strftime("%d/%m/%Y"),
+        )
+        _append_unique(discovered, seen, dated_editions)
+        cursor = chunk_end + timedelta(days=1)
+
+    return discovered
 
 
 def build_name_query_variants(name: str) -> list[str]:

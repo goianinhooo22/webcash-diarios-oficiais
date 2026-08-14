@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, UTC
 
 
 @dataclass
@@ -51,7 +51,7 @@ class BaseDiarioAdapter(ABC):
     def get_health(self) -> dict[str, object]:
         return {
             "status": "UNKNOWN",
-            "last_checked_at": datetime.utcnow().isoformat(),
+            "last_checked_at": datetime.now(UTC).isoformat(),
             "last_success": None,
             "last_failure": None,
             "consecutive_failures": 0,

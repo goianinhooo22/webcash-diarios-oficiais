@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, UTC
 from html import unescape
 from urllib.parse import urlencode
 
@@ -10,6 +10,7 @@ import requests
 from app.adapters.base import BaseDiarioAdapter
 from app.core.config import settings
 from app.core.exceptions import SourceStructureChangedError
+from app.core.http_client import get as http_get
 from app.core.security import validate_url
 from app.core.tls import configure_system_trust_store
 
@@ -18,7 +19,7 @@ class TocantinsDOEAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.to.gov.br"
     download_base_url = "https://doe.to.gov.br"
     search_path = "/busca"
-    user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.3 (+auditoria de publicacoes oficiais)"
 
     _DOWNLOAD_RE = re.compile(
         r"(?:https?://doe\.to\.gov\.br)?/diario/(\d+)/download",
@@ -40,18 +41,18 @@ class TocantinsDOEAdapter(BaseDiarioAdapter):
         }
 
     def get_health(self) -> dict[str, object]:
-        started_at = datetime.utcnow()
+        started_at = datetime.now(UTC)
         try:
             html = self._fetch_url(self.base_url)
             structure_valid = (
                 "Diário Oficial" in html
                 or "Diario Oficial" in html
             ) and ("Por texto" in html or "/busca" in html)
-            elapsed_ms = (datetime.utcnow() - started_at).total_seconds() * 1000
+            elapsed_ms = (datetime.now(UTC) - started_at).total_seconds() * 1000
             return {
                 "status": "OK" if structure_valid else "ERROR",
-                "last_checked_at": datetime.utcnow().isoformat(),
-                "last_success": datetime.utcnow().isoformat() if structure_valid else None,
+                "last_checked_at": datetime.now(UTC).isoformat(),
+                "last_success": datetime.now(UTC).isoformat() if structure_valid else None,
                 "last_failure": None if structure_valid else "Estrutura principal do DOE não reconhecida",
                 "consecutive_failures": 0 if structure_valid else 1,
                 "response_time": round(elapsed_ms, 2),
@@ -61,7 +62,7 @@ class TocantinsDOEAdapter(BaseDiarioAdapter):
         except requests.RequestException as exc:
             return {
                 "status": "ERROR",
-                "last_checked_at": datetime.utcnow().isoformat(),
+                "last_checked_at": datetime.now(UTC).isoformat(),
                 "last_success": None,
                 "last_failure": str(exc),
                 "consecutive_failures": 1,
@@ -97,7 +98,7 @@ class TocantinsDOEAdapter(BaseDiarioAdapter):
     def download_edition(self, edition_id: str) -> bytes:
         configure_system_trust_store()
         url = self._build_download_url(edition_id)
-        response = requests.get(
+        response = http_get(
             validate_url(url),
             headers={"User-Agent": self.user_agent},
             timeout=max(settings.adapter_timeout_seconds, 30),
@@ -207,7 +208,7 @@ class TocantinsDOEAdapter(BaseDiarioAdapter):
 
     def _fetch_url(self, url: str) -> str:
         configure_system_trust_store()
-        response = requests.get(
+        response = http_get(
             validate_url(url),
             headers={"User-Agent": self.user_agent},
             timeout=settings.adapter_timeout_seconds,

@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, String
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 
 from app.database.models.base import Base
@@ -14,6 +14,10 @@ class SearchSource(Base):
     status = Column(String, default="PENDING", nullable=False)
     error_type = Column(String, nullable=True)
     error_message = Column(String, nullable=True)
+    verification_status = Column(String, nullable=True)
+    verification_processed = Column(Integer, default=0, nullable=False)
+    verification_total = Column(Integer, default=0, nullable=False)
+    verification_message = Column(String, nullable=True)
     processed_at = Column(DateTime, nullable=True)
 
     search = relationship("Search", back_populates="search_sources")

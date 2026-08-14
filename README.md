@@ -4,7 +4,7 @@ O WebCash é um aplicativo local para pesquisar nomes de servidores em Diários
 Oficiais, localizar atos administrativos relevantes e guardar a evidência encontrada
 para conferência.
 
-Versão atual: **0.2 Beta Test**.
+Versão atual: **0.3 Beta Test**.
 
 O aplicativo funciona no próprio computador, sem login e sem senha. Os dados das
 pesquisas permanecem armazenados localmente.
@@ -17,13 +17,14 @@ pesquisas permanecem armazenados localmente.
 - permite interromper e excluir pesquisas;
 - permite retomar pesquisas interrompidas sem repetir etapas já concluídas;
 - aceita repetir a mesma pesquisa sem conflito;
+- permite executar até três pesquisas ao mesmo tempo, mantendo cada uma isolada;
 - mostra o nome pesquisado e, quando necessário, o nome identificado no Diário;
 - exibe órgão, tipo de ato, data, página, trecho e link da publicação oficial;
 - permite revisar resultados e exportar relatório em CSV;
 - mantém um histórico local das pesquisas realizadas;
 - separa eventos funcionais de eventos previdenciários para reduzir falsos positivos.
 
-## Convênios disponíveis na Beta 0.2
+## Convênios disponíveis na Beta 0.3
 
 - Prefeitura de Palmas;
 - PreviPalmas;
@@ -36,23 +37,30 @@ pesquisas permanecem armazenados localmente.
 
 Os demais convênios serão adicionados gradualmente em versões futuras.
 
-## Melhorias da versão 0.2
+## Melhorias da versão 0.3
 
-- progresso atualizado continuamente durante a pesquisa;
-- botão para parar uma pesquisa em andamento;
-- botão para excluir pesquisas e seus resultados;
-- correção da falha ao realizar duas pesquisas iguais;
-- processamento em segundo plano, sem travar a tela;
-- correção da identificação do nome do servidor nos cartões de resultado;
-- proteção contra cabeçalhos como `NOME` ao colar ou importar listas;
-- tratamento de pesquisas que estavam em andamento quando o aplicativo foi fechado;
-- retomada segura por nome e convênio, preservando resultados e revisões já salvos;
-- recortes de tabelas centrados no servidor pesquisado, incluindo cargo, ato e período;
-- ampliação e refinamento das palavras-chave e das regras de contexto;
-- maior precisão na identificação de atos do GurupiPrev;
-- distinção mais segura entre atos funcionais e atos previdenciários.
+- arquitetura do servidor local de pesquisa reformulada, sem alterar os sites oficiais;
+- novo índice textual local e incremental para reaproveitar edições já processadas;
+- SECAD e IGEPREV consultados na mesma base física do Diário Oficial, mantendo os resultados separados por convênio;
+- análise limitada às páginas em que o nome realmente foi localizado;
+- conexões com as fontes oficiais reaproveitadas para reduzir esperas de rede;
+- downloads e leitura de PDFs distribuídos de forma segura entre tarefas diferentes;
+- atualização automática da base local somente para edições ainda não indexadas;
+- retorno automático à pesquisa oficial tradicional se o índice local ficar indisponível;
+- porcentagem total contínua, inclusive quando a pesquisa passa de uma fonte para outra;
+- aviso na interface mostrando quando a base local está disponível e quantas edições foram indexadas;
+- conferência de óbitos no Diário Oficial preservada e vinculada ao servidor pesquisado;
+- 170 testes automatizados aprovados, incluindo concorrência, interrupção e equivalência dos resultados.
 
-As notas completas estão em [`docs/releases/v0.2.0-beta.md`](docs/releases/v0.2.0-beta.md).
+No teste de referência com 161 nomes e 112 edições do IGEPREV, a pesquisa caiu de
+aproximadamente 22 minutos e 53 segundos para cerca de 20 segundos depois que as
+edições estavam indexadas. SECAD e IGEPREV juntos concluíram o mesmo período em
+cerca de 43 segundos. O tempo pode variar conforme o computador, a internet e a
+quantidade de edições novas.
+
+As notas completas estão em [`docs/releases/v0.3.0-beta.md`](docs/releases/v0.3.0-beta.md).
+As melhorias anteriores permanecem documentadas em
+[`docs/releases/v0.2.0-beta.md`](docs/releases/v0.2.0-beta.md).
 
 ## Como instalar no Windows
 
@@ -110,6 +118,6 @@ Documentação técnica:
 
 ## Situação do projeto
 
-A versão 0.2 continua sendo uma versão Beta para testes. O foco atual é tornar a
+A versão 0.3 continua sendo uma versão Beta para testes. O foco atual é tornar a
 pesquisa mais confiável e o aplicativo mais fácil de usar, mantendo as versões já
 publicadas no GitHub para histórico e retorno seguro.

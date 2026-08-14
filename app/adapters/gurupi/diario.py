@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, UTC
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
@@ -10,6 +10,7 @@ import requests
 from app.adapters.base import BaseDiarioAdapter
 from app.core.config import settings
 from app.core.exceptions import SourceStructureChangedError
+from app.core.http_client import get as http_get
 from app.core.security import validate_url
 from app.core.tls import configure_system_trust_store
 
@@ -69,7 +70,7 @@ class _GurupiCardsParser(HTMLParser):
 class GurupiDiarioAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.gurupi.to.gov.br"
     list_path = "/diarios-oficiais"
-    user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.3 (+auditoria de publicacoes oficiais)"
     max_listing_pages = 500
 
     def get_source_info(self) -> dict[str, object]:
@@ -87,16 +88,16 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
         }
 
     def get_health(self) -> dict[str, object]:
-        started_at = datetime.utcnow()
+        started_at = datetime.now(UTC)
         try:
             response = self._get_html(self._listing_url(1))
             cards = self._parse_cards(response.text)
             structure_valid = bool(cards)
-            elapsed_ms = (datetime.utcnow() - started_at).total_seconds() * 1000
+            elapsed_ms = (datetime.now(UTC) - started_at).total_seconds() * 1000
             return {
                 "status": "OK" if structure_valid else "ERROR",
-                "last_checked_at": datetime.utcnow().isoformat(),
-                "last_success": datetime.utcnow().isoformat() if structure_valid else None,
+                "last_checked_at": datetime.now(UTC).isoformat(),
+                "last_success": datetime.now(UTC).isoformat() if structure_valid else None,
                 "last_failure": None if structure_valid else "Página de Gurupi sem cards de publicações",
                 "consecutive_failures": 0 if structure_valid else 1,
                 "response_time": round(elapsed_ms, 2),
@@ -106,7 +107,7 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
         except (requests.RequestException, ValueError, SourceStructureChangedError) as exc:
             return {
                 "status": "ERROR",
-                "last_checked_at": datetime.utcnow().isoformat(),
+                "last_checked_at": datetime.now(UTC).isoformat(),
                 "last_success": None,
                 "last_failure": str(exc),
                 "consecutive_failures": 1,
@@ -288,7 +289,7 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
 
     def _get_html(self, url: str) -> requests.Response:
         configure_system_trust_store()
-        response = requests.get(
+        response = http_get(
             validate_url(url),
             headers={"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml"},
             timeout=max(settings.adapter_timeout_seconds, 30),
@@ -301,7 +302,7 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
         current_url = validate_url(publication_url)
 
         for _ in range(5):
-            response = requests.get(
+            response = http_get(
                 current_url,
                 headers={"User-Agent": self.user_agent},
                 timeout=max(settings.adapter_timeout_seconds, 30),
@@ -329,7 +330,7 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
             raise ValueError("Invalid Gurupi diary PDF URL")
 
         configure_system_trust_store()
-        response = requests.get(
+        response = http_get(
             url,
             headers={"User-Agent": self.user_agent},
             timeout=max(settings.adapter_timeout_seconds, 30),

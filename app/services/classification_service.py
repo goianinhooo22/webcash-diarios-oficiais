@@ -224,6 +224,55 @@ def _is_previdenciary_death(normalized: str) -> bool:
     )
 
 
+def _death_category_for_person(normalized: str, person_name: str) -> str | None:
+    """Identifica se o nome pesquisado e o sujeito do obito mencionado.
+
+    Atos de pensao por morte normalmente trazem, no mesmo trecho, o nome do
+    dependente que recebe o beneficio e o nome do ex-segurado falecido. A
+    classificacao generica nao consegue distinguir esses papeis; esta rotina
+    exige que o indicador de obito esteja ligado ao nome pesquisado.
+    """
+    normalized_person = _normalize_for_classification(person_name)
+    if not normalized_person or normalized_person not in normalized:
+        return None
+
+    person_pattern = r"\s+".join(re.escape(part) for part in normalized_person.split())
+    person = rf"(?<![A-Z0-9]){person_pattern}(?![A-Z0-9])"
+
+    previdenciary_patterns = (
+        rf"\bPENSAO\s+POR\s+MORTE\s+(?:DO|DA|DE)\s+"
+        rf"(?:EX[\s-]*)?SEGURAD[OA]\s+{person}",
+        rf"\b(?:EX[\s-]*)?SEGURAD[OA]\s*:?\s*{person}",
+        rf"\b(?:APOSENTAD[OA]|PENSIONISTA|BENEFICIARI[OA]|INSTITUIDOR[A]?)\s*:?\s*"
+        rf"{person}.{{0,180}}\b(?:OBITO|FALECIMENTO|FALECEU|FALECID[OA])\b",
+        rf"\b(?:OBITO|FALECIMENTO)\s+(?:DO|DA|DE)\s+"
+        rf"(?:APOSENTAD[OA]|PENSIONISTA|BENEFICIARI[OA]|INSTITUIDOR[A]?)\s+{person}",
+    )
+    has_pension_death_context = "PENSAO POR MORTE" in normalized
+    for index, pattern in enumerate(previdenciary_patterns):
+        if not re.search(pattern, normalized):
+            continue
+        # "EX-SEGURADO: NOME" so comprova o obito quando o proprio ato trata
+        # de pensao por morte. Nos demais padroes o vinculo com o obito e direto.
+        if index == 1 and not has_pension_death_context:
+            continue
+        return "BENEFICIARY_DEATH"
+
+    functional_patterns = (
+        rf"\b(?:OBITO|FALECIMENTO|MORTE)\s+(?:DO|DA|DE)\s+"
+        rf"(?:(?:EX[\s-]*)?SERVIDOR(?:A)?\s+)?{person}",
+        rf"\b(?:SERVIDOR(?:A)?|EX[\s-]*SERVIDOR(?:A)?)\s+{person}.{{0,100}}"
+        rf"\b(?:FALECEU|FALECID[OA]|VEIO\s+A\s+OBITO)\b",
+        rf"\b{person}.{{0,80}}\b(?:FALECEU|VEIO\s+A\s+OBITO)\b",
+        rf"\b(?:FALECID[OA]|MORT[OA])\s+{person}",
+        rf"\bEX[\s-]*SERVIDOR(?:A)?(?:\s+PUBLIC[OA])?\s+{person}.{{0,900}}"
+        rf"\bEM\s+RAZAO\s+DO\s+FALECIMENTO\b",
+    )
+    if any(re.search(pattern, normalized) for pattern in functional_patterns):
+        return "DEATH"
+    return None
+
+
 def _is_previdenciary_exclusion(normalized: str) -> bool:
     return any(
         _contains_exact(normalized, term)
@@ -551,9 +600,29 @@ class ClassificationService:
     def is_relevant(self, category: str) -> bool:
         return category in self.RELEVANT_CATEGORIES
 
+    def classify_for_person(self, text: str, person_name: str) -> str:
+        normalized = _normalize_for_classification(text)
+        death_category = _death_category_for_person(normalized, person_name)
+        if death_category is not None:
+            return death_category
+        return self.classify(text)
+
+    def classify_with_effect_for_person(
+        self,
+        text: str,
+        person_name: str,
+    ) -> tuple[str, str]:
+        category = self.classify_for_person(text, person_name)
+        if category in {"DEATH", "BENEFICIARY_DEATH"}:
+            return category, "DEATH_RECORDED"
+        return self.classify_with_effect(text)
+
     def classify_with_effect(self, text: str) -> tuple[str, str]:
         category = self.classify(text)
         normalized = _normalize_for_classification(text)
+
+        if category in {"DEATH", "BENEFICIARY_DEATH"}:
+            return category, "DEATH_RECORDED"
 
         if any(
             term in normalized

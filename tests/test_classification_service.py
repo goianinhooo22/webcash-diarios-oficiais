@@ -294,6 +294,67 @@ def test_pension_grant_restoration_and_review_are_events() -> None:
     ) == ("PENSION", "REVISED")
 
 
+def test_pension_death_distinguishes_deceased_from_pension_recipient() -> None:
+    service = ClassificationService()
+    text = (
+        "Art. 1º CONCEDER a MARIA CELESTE SANTA CRUZ FERREIRA o benefício "
+        "de Pensão por Morte do ex-segurado MOISES FERREIRA DOS SANTOS, "
+        "com efeitos a partir da data do óbito."
+    )
+
+    assert service.classify_with_effect_for_person(
+        text,
+        "MOISES FERREIRA DOS SANTOS",
+    ) == ("BENEFICIARY_DEATH", "DEATH_RECORDED")
+    assert service.classify_with_effect_for_person(
+        text,
+        "MARIA CELESTE SANTA CRUZ FERREIRA",
+    ) == ("PENSION", "GRANTED")
+
+
+def test_structured_ex_insured_record_is_classified_as_death() -> None:
+    service = ClassificationService()
+    text = (
+        "CONCEDER à viúva o benefício de pensão por morte. "
+        "PROCESSO Nº 2013/2483/000119. "
+        "EX-SEGURADO: EDMUNDO MACARIO DA CRUZ. "
+        "ÓRGÃO: Secretaria da Saúde."
+    )
+
+    assert service.classify_with_effect_for_person(
+        text,
+        "EDMUNDO MACARIO DA CRUZ",
+    ) == ("BENEFICIARY_DEATH", "DEATH_RECORDED")
+
+
+def test_ex_server_act_with_later_death_conclusion_is_classified_as_death() -> None:
+    service = ClassificationService()
+    text = (
+        "PORTARIA Nº 1125/2021/GASEC. Art. 1º CONCEDER a evolução funcional "
+        "ao ex-servidor público ADELMO TOSTA DE LACERDA, Número Funcional "
+        "221299/3. Art. 2º Incumbirá ao IGEPREV a implementação do efeito "
+        "financeiro em razão do falecimento."
+    )
+
+    assert service.classify_with_effect_for_person(
+        text,
+        "ADELMO TOSTA DE LACERDA",
+    ) == ("DEATH", "DEATH_RECORDED")
+
+
+def test_person_named_only_as_official_does_not_inherit_someone_elses_death() -> None:
+    service = ClassificationService()
+    text = (
+        "A servidora ANA PEREIRA instruiu o processo que concedeu pensão por "
+        "morte do ex-segurado JOAO DA SILVA."
+    )
+
+    assert service.classify_with_effect_for_person(
+        text,
+        "ANA PEREIRA",
+    )[0] != "BENEFICIARY_DEATH"
+
+
 def test_restored_pension_is_not_mistaken_for_historical_suspension() -> None:
     service = ClassificationService()
     text = (

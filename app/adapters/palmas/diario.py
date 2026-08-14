@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, UTC
 from html import unescape
 from urllib.parse import quote, urlencode
 
@@ -10,6 +10,7 @@ import requests
 from app.adapters.base import BaseDiarioAdapter
 from app.core.config import settings
 from app.core.exceptions import SourceStructureChangedError
+from app.core.http_client import get as http_get
 from app.core.security import validate_url
 from app.core.tls import configure_system_trust_store
 
@@ -18,7 +19,7 @@ class PalmasAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.palmas.to.gov.br"
     search_path = "/resultado-pesquisa/"
     download_path_template = "/download/diario/{edition_id}/"
-    user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.3 (+auditoria de publicacoes oficiais)"
 
     NO_RESULTS_PATTERNS = (
         r"nenhum\s+registro\s+encontrado",
@@ -44,14 +45,14 @@ class PalmasAdapter(BaseDiarioAdapter):
         }
 
     def get_health(self) -> dict[str, object]:
-        started_at = datetime.utcnow()
+        started_at = datetime.now(UTC)
         try:
             html = self._fetch_url(self.base_url)
-            elapsed_ms = (datetime.utcnow() - started_at).total_seconds() * 1000
+            elapsed_ms = (datetime.now(UTC) - started_at).total_seconds() * 1000
             return {
                 "status": "OK" if html else "UNKNOWN",
-                "last_checked_at": datetime.utcnow().isoformat(),
-                "last_success": datetime.utcnow().isoformat(),
+                "last_checked_at": datetime.now(UTC).isoformat(),
+                "last_success": datetime.now(UTC).isoformat(),
                 "last_failure": None,
                 "consecutive_failures": 0,
                 "response_time": round(elapsed_ms, 2),
@@ -61,7 +62,7 @@ class PalmasAdapter(BaseDiarioAdapter):
         except requests.RequestException as exc:
             return {
                 "status": "ERROR",
-                "last_checked_at": datetime.utcnow().isoformat(),
+                "last_checked_at": datetime.now(UTC).isoformat(),
                 "last_success": None,
                 "last_failure": str(exc),
                 "consecutive_failures": 1,
@@ -91,7 +92,7 @@ class PalmasAdapter(BaseDiarioAdapter):
     def download_edition(self, edition_id: str) -> bytes:
         configure_system_trust_store()
         url = self._build_download_url(edition_id)
-        response = requests.get(
+        response = http_get(
             validate_url(url),
             headers={"User-Agent": self.user_agent},
             timeout=max(settings.adapter_timeout_seconds, 30),
@@ -189,7 +190,7 @@ class PalmasAdapter(BaseDiarioAdapter):
 
     def _fetch_url(self, url: str) -> str:
         configure_system_trust_store()
-        response = requests.get(
+        response = http_get(
             validate_url(url),
             headers={"User-Agent": self.user_agent},
             timeout=settings.adapter_timeout_seconds,

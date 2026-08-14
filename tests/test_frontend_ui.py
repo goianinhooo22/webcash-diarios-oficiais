@@ -25,6 +25,14 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="stopSearch"' in content
     assert 'id="deleteSearch"' in content
     assert 'id="progressBar"' in content
+    assert 'id="formMessage"' not in content
+    assert "setProgressNotice" in content
+    assert 'progressPanel.classList.toggle("is-warning"' in content
+    assert "etapa 1 de 2" in content
+    assert "etapa 2 de 2" in content
+    assert "conferência concluída" in content
+    assert 'BENEFICIARY_DEATH: "Óbito registrado"' in content
+    assert 'DEATH_RECORDED: "Falecimento identificado"' in content
     assert "Nome pesquisado" in content
     assert "Nome encontrado no Diário" in content
     assert '"NOME DO SERVIDOR"' in content
@@ -34,12 +42,15 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/resume" in content
     assert 'method: "DELETE"' in content
     assert "monitorSearch" in content
+    assert "search.progress_detail" in content
+    assert "notifyError = true" in content
+    assert "pesquisa continua protegida em segundo plano" in content
     assert "resumeCurrentSearch" in content
-    assert "0.2 Beta Test" in content
+    assert "0.3 Beta Test" in content
 
 
-def test_application_is_identified_as_beta_02() -> None:
-    assert app.version == "0.2.0-beta"
+def test_application_is_identified_as_beta_03() -> None:
+    assert app.version == "0.3.0-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:
