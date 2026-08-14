@@ -1,11 +1,11 @@
-# WebCash 0.3.1 Beta Test
+# WebCash 0.3.2 Beta Test
 
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
 
 ## Pesquisas simultâneas
 
-Você pode iniciar uma nova pesquisa enquanto outra continua. A versão 0.3.1 executa
+Você pode iniciar uma nova pesquisa enquanto outra continua. A versão 0.3.2 executa
 até três pesquisas ao mesmo tempo e mantém as demais em uma fila segura. Cada
 pesquisa pode ser acompanhada ou interrompida separadamente pelo histórico.
 
@@ -16,7 +16,7 @@ nome são analisadas; o movimento da barra indica que o trabalho continua ativo.
 
 ## Servidor local de pesquisa
 
-A versão 0.3.1 utiliza o mecanismo otimizado do servidor local. O WebCash cria
+A versão 0.3.2 utiliza o mecanismo otimizado do servidor local. O WebCash cria
 um índice textual das edições oficiais já processadas e reutiliza essa base nas
 consultas seguintes. Os sites e documentos oficiais continuam sendo a origem das
 informações, e o sistema mantém a pesquisa tradicional como alternativa segura.
@@ -38,10 +38,13 @@ o aplicativo não perca o ganho de velocidade.
 ## Como iniciar no Windows
 
 1. Extraia todo o conteúdo do arquivo ZIP para uma pasta.
-2. Certifique-se de que o computador possui Python 3 instalado.
-3. Dê dois cliques em `iniciar_webcash.bat`.
-4. Na primeira execução, aguarde o download automático das dependências.
+2. Dê dois cliques em `INICIAR WEBCASH.bat`.
+3. Na primeira execução, aguarde o download automático de tudo que estiver faltando.
+4. O sistema criará um atalho **WebCash** na Área de Trabalho e no menu Iniciar.
 5. O aplicativo abrirá no navegador em `http://127.0.0.1:8000/`.
+
+O computador não precisa ter Python instalado previamente. Depois da preparação,
+clique com o botão direito no atalho **WebCash** para fixá-lo na barra de tarefas.
 
 Não é necessário login ou senha. O aplicativo e o banco de dados permanecem na
 máquina do usuário.
@@ -68,5 +71,6 @@ necessário criar outra pesquisa igual.
 
 - É necessário acesso à internet para consultar as fontes oficiais.
 - A primeira execução também usa a internet para instalar as dependências.
+- Se o Python estiver ausente, o WebCash baixará e verificará o instalador oficial.
 - Um resultado vazio não deve ser considerado conclusivo quando uma fonte indicar falha.
 - Os resultados devem ser revisados antes da utilização do relatório.

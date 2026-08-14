@@ -1022,10 +1022,22 @@
       .footer-inner {
         display: flex;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: 1rem;
         padding: 1.25rem 0;
         color: var(--slate-500);
         font-size: 0.75rem;
+      }
+
+      .footer-support {
+        color: var(--blue-700);
+        font-weight: 700;
+        text-decoration: none;
+      }
+
+      .footer-support:hover,
+      .footer-support:focus-visible {
+        text-decoration: underline;
       }
 
       @media (max-width: 860px) {
@@ -1097,7 +1109,7 @@
       <div class="topbar-inner">
         <div class="brand" aria-label="WebCash Diários Oficiais">
           <span class="brand-mark" aria-hidden="true">WC</span>
-          <span>WebCash <small>Diários Oficiais · Beta 0.3.1</small></span>
+          <span>WebCash <small>Diários Oficiais · Beta 0.3.2</small></span>
         </div>
         <div id="connection" class="connection" role="status">
           <span class="connection-dot" aria-hidden="true"></span>
@@ -1250,8 +1262,14 @@
 
     <footer>
       <div class="footer-inner">
-        <span>WebCash 0.3.1 Beta Test — Pesquisa em fontes oficiais</span>
+        <span>WebCash 0.3.2 Beta Test — Pesquisa em fontes oficiais</span>
         <span>Um resultado vazio não significa falha da fonte.</span>
+        <a
+          class="footer-support"
+          href="https://w.app/hlwnqp"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Encontrou algum erro? Envie um print ou vídeo pelo WhatsApp.</a>
       </div>
     </footer>
 
