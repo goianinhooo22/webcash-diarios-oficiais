@@ -19,7 +19,7 @@ class TocantinsDOEAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.to.gov.br"
     download_base_url = "https://doe.to.gov.br"
     search_path = "/busca"
-    user_agent = "WebCash-DiariosOficiais/0.3 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.3.1 (+auditoria de publicacoes oficiais)"
 
     _DOWNLOAD_RE = re.compile(
         r"(?:https?://doe\.to\.gov\.br)?/diario/(\d+)/download",

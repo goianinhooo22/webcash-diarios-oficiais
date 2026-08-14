@@ -51,11 +51,11 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "notifyError = true" in content
     assert "pesquisa continua protegida em segundo plano" in content
     assert "resumeCurrentSearch" in content
-    assert "0.3 Beta Test" in content
+    assert "0.3.1 Beta Test" in content
 
 
-def test_application_is_identified_as_beta_03() -> None:
-    assert app.version == "0.3.0-beta"
+def test_application_is_identified_as_beta_031() -> None:
+    assert app.version == "0.3.1-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:
