@@ -532,13 +532,62 @@
       .history-list {
         display: grid;
         gap: 0.65rem;
+        max-height: 560px;
+        overflow-y: auto;
+        padding-right: 0.15rem;
       }
 
       .history-row {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(0, 1fr) auto;
         gap: 0.45rem;
         align-items: stretch;
+      }
+
+      .history-select {
+        display: grid;
+        place-items: center;
+      }
+
+      .history-select input {
+        width: 17px;
+        height: 17px;
+        accent-color: var(--blue-600);
+        cursor: pointer;
+      }
+
+      .history-select input:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+
+      .history-actions {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.4rem;
+        margin-bottom: 0.75rem;
+      }
+
+      .history-action {
+        min-height: 34px;
+        border: 1px solid var(--slate-200);
+        border-radius: 9px;
+        background: var(--white);
+        color: var(--slate-700);
+        cursor: pointer;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.4rem;
+      }
+
+      .history-action.is-danger {
+        border-color: #f0c7c7;
+        color: var(--red-600);
+      }
+
+      .history-action:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
       }
 
       .history-item {
@@ -1048,7 +1097,7 @@
       <div class="topbar-inner">
         <div class="brand" aria-label="WebCash Diários Oficiais">
           <span class="brand-mark" aria-hidden="true">WC</span>
-          <span>WebCash <small>Diários Oficiais · Beta 0.3</small></span>
+          <span>WebCash <small>Diários Oficiais · Beta 0.3.1</small></span>
         </div>
         <div id="connection" class="connection" role="status">
           <span class="connection-dot" aria-hidden="true"></span>
@@ -1144,11 +1193,16 @@
           <div class="section-heading">
             <div>
               <h3 id="historyTitle">Pesquisas recentes</h3>
-              <p>Retome uma consulta anterior.</p>
+              <p id="historySummary">Retome ou organize suas pesquisas.</p>
             </div>
             <button id="refreshHistory" class="icon-button" type="button" aria-label="Atualizar pesquisas">
               ↻
             </button>
+          </div>
+          <div class="history-actions" aria-label="Ações do histórico">
+            <button id="selectAllHistory" class="history-action" type="button">Selecionar</button>
+            <button id="deleteSelectedHistory" class="history-action is-danger" type="button" disabled>Excluir selecionadas</button>
+            <button id="deleteAllHistory" class="history-action is-danger" type="button">Apagar tudo</button>
           </div>
           <div id="historyList" class="history-list">
             <div class="empty-note">Carregando histórico...</div>
@@ -1196,7 +1250,7 @@
 
     <footer>
       <div class="footer-inner">
-        <span>WebCash 0.3 Beta Test — Pesquisa em fontes oficiais</span>
+        <span>WebCash 0.3.1 Beta Test — Pesquisa em fontes oficiais</span>
         <span>Um resultado vazio não significa falha da fonte.</span>
       </div>
     </footer>
@@ -1210,6 +1264,8 @@
         resultData: null,
         pollTimer: null,
         pollFailures: 0,
+        historySearches: [],
+        selectedSearchIds: new Set(),
       };
 
       const elements = {
@@ -1227,6 +1283,10 @@
         submitButton: document.querySelector("#submitButton"),
         submitText: document.querySelector("#submitText"),
         refreshHistory: document.querySelector("#refreshHistory"),
+        historySummary: document.querySelector("#historySummary"),
+        selectAllHistory: document.querySelector("#selectAllHistory"),
+        deleteSelectedHistory: document.querySelector("#deleteSelectedHistory"),
+        deleteAllHistory: document.querySelector("#deleteAllHistory"),
         historyList: document.querySelector("#historyList"),
         resultsSection: document.querySelector("#resultsSection"),
         resultsSubtitle: document.querySelector("#resultsSubtitle"),
@@ -1406,8 +1466,11 @@
           elements.connection.classList.remove("is-offline");
           const indexedEditions = Number(health?.local_search_index?.editions) || 0;
           elements.connectionText.textContent = indexedEditions
-            ? `Sistema disponível · ${indexedEditions} edições locais`
+            ? `Sistema disponível · ${indexedEditions} edições já indexadas`
             : "Sistema disponível · base local pronta";
+          elements.connection.title = indexedEditions
+            ? "Essa quantidade não é um limite. A base cresce automaticamente quando novas edições são pesquisadas."
+            : "A base local será preenchida automaticamente durante as pesquisas.";
         } catch (error) {
           elements.connection.classList.add("is-offline");
           elements.connection.classList.remove("is-online");
@@ -1761,6 +1824,19 @@
         const row = document.createElement("div");
         row.className = "history-row";
 
+        const selectLabel = document.createElement("label");
+        selectLabel.className = "history-select";
+        const select = document.createElement("input");
+        select.type = "checkbox";
+        select.dataset.selectSearchId = search.search_id;
+        select.checked = state.selectedSearchIds.has(search.search_id);
+        select.disabled = isSearchActive(search.status);
+        select.setAttribute("aria-label", `Selecionar pesquisa ${String(search.search_id || "").slice(-8)}`);
+        select.title = select.disabled
+          ? "Interrompa esta pesquisa antes de excluí-la."
+          : "Selecionar para exclusão";
+        selectLabel.append(select);
+
         const button = document.createElement("button");
         button.type = "button";
         button.className = "history-item";
@@ -1792,27 +1868,121 @@
         deleteButton.title = "Excluir pesquisa";
         deleteButton.textContent = "×";
 
-        row.append(button, deleteButton);
+        row.append(selectLabel, button, deleteButton);
         return row;
+      }
+
+      function updateHistoryActions() {
+        const terminalSearches = state.historySearches.filter((search) => !isSearchActive(search.status));
+        const activeCount = state.historySearches.length - terminalSearches.length;
+        const selectedCount = state.selectedSearchIds.size;
+        const allTerminalSelected = terminalSearches.length > 0
+          && terminalSearches.every((search) => state.selectedSearchIds.has(search.search_id));
+
+        elements.historySummary.textContent = state.historySearches.length
+          ? `${state.historySearches.length} pesquisa(s)${activeCount ? ` · ${activeCount} em andamento` : ""}`
+          : "Retome ou organize suas pesquisas.";
+        elements.selectAllHistory.textContent = allTerminalSelected ? "Limpar seleção" : "Selecionar";
+        elements.selectAllHistory.disabled = terminalSearches.length === 0;
+        elements.deleteSelectedHistory.disabled = selectedCount === 0;
+        elements.deleteSelectedHistory.textContent = selectedCount
+          ? `Excluir ${selectedCount}`
+          : "Excluir selecionadas";
+        elements.deleteAllHistory.disabled = state.historySearches.length === 0;
+        elements.deleteAllHistory.title = activeCount
+          ? "Interrompa as pesquisas em andamento antes de apagar todo o histórico."
+          : "Excluir todo o histórico de pesquisas";
+      }
+
+      function renderHistoryList() {
+        elements.historyList.replaceChildren();
+        if (!state.historySearches.length) {
+          const note = document.createElement("div");
+          note.className = "empty-note";
+          note.textContent = "Suas pesquisas aparecerão aqui.";
+          elements.historyList.append(note);
+          updateHistoryActions();
+          return;
+        }
+        state.historySearches.forEach((search) => elements.historyList.append(historyItem(search)));
+        updateHistoryActions();
       }
 
       async function loadHistory() {
         try {
           const searches = await api("/api/searches");
-          const recent = (searches || [])
-            .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")))
-            .slice(0, 6);
-          elements.historyList.replaceChildren();
-          if (!recent.length) {
-            const note = document.createElement("div");
-            note.className = "empty-note";
-            note.textContent = "Suas pesquisas aparecerão aqui.";
-            elements.historyList.append(note);
-            return;
-          }
-          recent.forEach((search) => elements.historyList.append(historyItem(search)));
+          state.historySearches = (searches || [])
+            .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+          const availableIds = new Set(
+            state.historySearches
+              .filter((search) => !isSearchActive(search.status))
+              .map((search) => search.search_id)
+          );
+          state.selectedSearchIds = new Set(
+            Array.from(state.selectedSearchIds).filter((searchId) => availableIds.has(searchId))
+          );
+          renderHistoryList();
         } catch (error) {
+          state.historySearches = [];
+          state.selectedSearchIds.clear();
           elements.historyList.innerHTML = `<div class="empty-note">${escapeHtml(error.message)}</div>`;
+          updateHistoryActions();
+        }
+      }
+
+      function clearOpenSearchIfDeleted(deletedIds) {
+        if (!state.currentSearchId || !deletedIds.has(state.currentSearchId)) return;
+        stopPolling();
+        state.currentSearchId = null;
+        state.resultData = null;
+        elements.resultsSection.hidden = true;
+        const url = new URL(window.location.href);
+        url.searchParams.delete("search");
+        window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+      }
+
+      function toggleAllHistorySelection() {
+        const terminalIds = state.historySearches
+          .filter((search) => !isSearchActive(search.status))
+          .map((search) => search.search_id);
+        const allSelected = terminalIds.length > 0
+          && terminalIds.every((searchId) => state.selectedSearchIds.has(searchId));
+        state.selectedSearchIds = allSelected ? new Set() : new Set(terminalIds);
+        renderHistoryList();
+      }
+
+      async function deleteHistoryBatch(deleteAll = false) {
+        const activeSearches = state.historySearches.filter((search) => isSearchActive(search.status));
+        if (deleteAll && activeSearches.length) {
+          showToast("Interrompa as pesquisas em andamento antes de apagar todo o histórico.");
+          return;
+        }
+
+        const selectedIds = Array.from(state.selectedSearchIds);
+        const targetCount = deleteAll ? state.historySearches.length : selectedIds.length;
+        if (!targetCount) {
+          showToast("Selecione pelo menos uma pesquisa.");
+          return;
+        }
+        const question = deleteAll
+          ? `Apagar todas as ${targetCount} pesquisas e seus resultados?`
+          : `Excluir ${targetCount} pesquisa(s) selecionada(s) e seus resultados?`;
+        if (!window.confirm(question)) return;
+
+        try {
+          const response = await api("/api/searches/delete-batch", {
+            method: "POST",
+            body: JSON.stringify(deleteAll
+              ? { delete_all: true }
+              : { search_ids: selectedIds }),
+          });
+          const deletedIds = new Set(response.deleted_search_ids || []);
+          clearOpenSearchIfDeleted(deletedIds);
+          state.selectedSearchIds.clear();
+          await loadHistory();
+          showToast(`${response.deleted_count || 0} pesquisa(s) excluída(s).`);
+        } catch (error) {
+          showToast(error.message);
         }
       }
 
@@ -1931,15 +2101,7 @@
         if (!window.confirm("Excluir esta pesquisa e todos os resultados salvos?")) return;
         try {
           await api(`/api/searches/${encodeURIComponent(searchId)}`, { method: "DELETE" });
-          if (searchId === state.currentSearchId) {
-            stopPolling();
-            state.currentSearchId = null;
-            state.resultData = null;
-            elements.resultsSection.hidden = true;
-            const url = new URL(window.location.href);
-            url.searchParams.delete("search");
-            window.history.replaceState({}, "", `${url.pathname}${url.search}`);
-          }
+          clearOpenSearchIfDeleted(new Set([searchId]));
           await loadHistory();
           showToast("Pesquisa excluída.");
         } catch (error) {
@@ -1977,7 +2139,18 @@
       });
       elements.searchForm.addEventListener("submit", submitSearch);
       elements.refreshHistory.addEventListener("click", loadHistory);
+      elements.selectAllHistory.addEventListener("click", toggleAllHistorySelection);
+      elements.deleteSelectedHistory.addEventListener("click", () => deleteHistoryBatch(false));
+      elements.deleteAllHistory.addEventListener("click", () => deleteHistoryBatch(true));
+      elements.historyList.addEventListener("change", (event) => {
+        const checkbox = event.target.closest("[data-select-search-id]");
+        if (!checkbox) return;
+        if (checkbox.checked) state.selectedSearchIds.add(checkbox.dataset.selectSearchId);
+        else state.selectedSearchIds.delete(checkbox.dataset.selectSearchId);
+        updateHistoryActions();
+      });
       elements.historyList.addEventListener("click", (event) => {
+        if (event.target.closest("[data-select-search-id]")) return;
         const deleteButton = event.target.closest("[data-delete-search-id]");
         if (deleteButton) {
           deleteSearchById(deleteButton.dataset.deleteSearchId, deleteButton.dataset.searchStatus);

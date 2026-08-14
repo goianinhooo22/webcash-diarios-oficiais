@@ -24,6 +24,9 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="resumeSearch"' in content
     assert 'id="stopSearch"' in content
     assert 'id="deleteSearch"' in content
+    assert 'id="selectAllHistory"' in content
+    assert 'id="deleteSelectedHistory"' in content
+    assert 'id="deleteAllHistory"' in content
     assert 'id="progressBar"' in content
     assert 'id="formMessage"' not in content
     assert "setProgressNotice" in content
@@ -41,16 +44,18 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/cancel" in content
     assert "/resume" in content
     assert 'method: "DELETE"' in content
+    assert "/api/searches/delete-batch" in content
+    assert "Essa quantidade não é um limite" in content
     assert "monitorSearch" in content
     assert "search.progress_detail" in content
     assert "notifyError = true" in content
     assert "pesquisa continua protegida em segundo plano" in content
     assert "resumeCurrentSearch" in content
-    assert "0.3 Beta Test" in content
+    assert "0.3.1 Beta Test" in content
 
 
-def test_application_is_identified_as_beta_03() -> None:
-    assert app.version == "0.3.0-beta"
+def test_application_is_identified_as_beta_031() -> None:
+    assert app.version == "0.3.1-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:

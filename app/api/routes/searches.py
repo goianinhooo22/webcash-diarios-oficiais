@@ -34,6 +34,11 @@ class SearchCreateRequest(BaseModel):
         return []
 
 
+class SearchDeleteRequest(BaseModel):
+    search_ids: list[str] | None = None
+    delete_all: bool = False
+
+
 def _serialize_search(search: object) -> dict[str, object]:
     status = str(getattr(search, "status", "") or "")
     tasks = list(getattr(search, "tasks", None) or [])
@@ -278,6 +283,34 @@ def list_searches() -> list[dict[str, object]]:
     service = SearchService()
     try:
         return [_serialize_search(search) for search in service.list_searches()]
+    finally:
+        service.close()
+
+
+@router.post("/delete-batch")
+def delete_searches(payload: SearchDeleteRequest) -> dict[str, object]:
+    requested_ids = list(dict.fromkeys(payload.search_ids or []))
+    if payload.delete_all and requested_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="Escolha entre excluir as selecionadas ou excluir todo o histórico.",
+        )
+    if not payload.delete_all and not requested_ids:
+        raise HTTPException(status_code=400, detail="Selecione pelo menos uma pesquisa.")
+    if len(requested_ids) > 5000:
+        raise HTTPException(status_code=400, detail="Seleção de pesquisas muito grande.")
+
+    service = SearchService()
+    try:
+        try:
+            deleted_ids = service.delete_searches(None if payload.delete_all else requested_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "deleted": True,
+            "deleted_count": len(deleted_ids),
+            "deleted_search_ids": deleted_ids,
+        }
     finally:
         service.close()
 

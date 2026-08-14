@@ -214,6 +214,9 @@ class SearchService:
     def delete_search(self, search_id: str) -> bool:
         return bool(self._repository.delete_search(search_id))
 
+    def delete_searches(self, search_ids: list[str] | None = None) -> list[str]:
+        return list(self._repository.delete_searches(search_ids))
+
     def list_searches(self) -> list[Any]:
         return self._repository.list_searches()
 

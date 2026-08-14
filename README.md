@@ -4,7 +4,7 @@ O WebCash é um aplicativo local para pesquisar nomes de servidores em Diários
 Oficiais, localizar atos administrativos relevantes e guardar a evidência encontrada
 para conferência.
 
-Versão atual: **0.3 Beta Test**.
+Versão atual: **0.3.1 Beta Test**.
 
 O aplicativo funciona no próprio computador, sem login e sem senha. Os dados das
 pesquisas permanecem armazenados localmente.
@@ -24,7 +24,7 @@ pesquisas permanecem armazenados localmente.
 - mantém um histórico local das pesquisas realizadas;
 - separa eventos funcionais de eventos previdenciários para reduzir falsos positivos.
 
-## Convênios disponíveis na Beta 0.3
+## Convênios disponíveis na Beta 0.3.1
 
 - Prefeitura de Palmas;
 - PreviPalmas;
@@ -37,7 +37,7 @@ pesquisas permanecem armazenados localmente.
 
 Os demais convênios serão adicionados gradualmente em versões futuras.
 
-## Melhorias da versão 0.3
+## Melhorias da versão 0.3.1
 
 - arquitetura do servidor local de pesquisa reformulada, sem alterar os sites oficiais;
 - novo índice textual local e incremental para reaproveitar edições já processadas;
@@ -49,8 +49,10 @@ Os demais convênios serão adicionados gradualmente em versões futuras.
 - retorno automático à pesquisa oficial tradicional se o índice local ficar indisponível;
 - porcentagem total contínua, inclusive quando a pesquisa passa de uma fonte para outra;
 - aviso na interface mostrando quando a base local está disponível e quantas edições foram indexadas;
+- seleção e exclusão de várias pesquisas ou de todo o histórico de uma vez;
+- limpeza automática do histórico quando a versão do aplicativo muda, preservando a base indexada;
 - conferência de óbitos no Diário Oficial preservada e vinculada ao servidor pesquisado;
-- 170 testes automatizados aprovados, incluindo concorrência, interrupção e equivalência dos resultados.
+- 178 testes automatizados aprovados, incluindo concorrência, interrupção e equivalência dos resultados.
 
 No teste de referência com 161 nomes e 112 edições do IGEPREV, a pesquisa caiu de
 aproximadamente 22 minutos e 53 segundos para cerca de 20 segundos depois que as
@@ -58,8 +60,13 @@ edições estavam indexadas. SECAD e IGEPREV juntos concluíram o mesmo período
 cerca de 43 segundos. O tempo pode variar conforme o computador, a internet e a
 quantidade de edições novas.
 
-As notas completas estão em [`docs/releases/v0.3.0-beta.md`](docs/releases/v0.3.0-beta.md).
+A quantidade de edições indexadas mostrada no topo não é um limite de pesquisa.
+Ela informa apenas quantas edições já foram preparadas neste computador para
+consultas mais rápidas e aumenta automaticamente conforme novos períodos são usados.
+
+As notas completas estão em [`docs/releases/v0.3.1-beta.md`](docs/releases/v0.3.1-beta.md).
 As melhorias anteriores permanecem documentadas em
+[`docs/releases/v0.3.0-beta.md`](docs/releases/v0.3.0-beta.md) e
 [`docs/releases/v0.2.0-beta.md`](docs/releases/v0.2.0-beta.md).
 
 ## Como instalar no Windows
@@ -118,6 +125,6 @@ Documentação técnica:
 
 ## Situação do projeto
 
-A versão 0.3 continua sendo uma versão Beta para testes. O foco atual é tornar a
+A versão 0.3.1 continua sendo uma versão Beta para testes. O foco atual é tornar a
 pesquisa mais confiável e o aplicativo mais fácil de usar, mantendo as versões já
 publicadas no GitHub para histórico e retorno seguro.

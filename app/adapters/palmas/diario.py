@@ -19,7 +19,7 @@ class PalmasAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.palmas.to.gov.br"
     search_path = "/resultado-pesquisa/"
     download_path_template = "/download/diario/{edition_id}/"
-    user_agent = "WebCash-DiariosOficiais/0.3 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.3.1 (+auditoria de publicacoes oficiais)"
 
     NO_RESULTS_PATTERNS = (
         r"nenhum\s+registro\s+encontrado",

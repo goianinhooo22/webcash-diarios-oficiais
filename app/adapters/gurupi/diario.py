@@ -70,7 +70,7 @@ class _GurupiCardsParser(HTMLParser):
 class GurupiDiarioAdapter(BaseDiarioAdapter):
     base_url = "https://diariooficial.gurupi.to.gov.br"
     list_path = "/diarios-oficiais"
-    user_agent = "WebCash-DiariosOficiais/0.3 (+auditoria de publicacoes oficiais)"
+    user_agent = "WebCash-DiariosOficiais/0.3.1 (+auditoria de publicacoes oficiais)"
     max_listing_pages = 500
 
     def get_source_info(self) -> dict[str, object]:

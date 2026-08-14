@@ -565,40 +565,59 @@ class SearchRepository:
         self._session.commit()
         return len(searches)
 
-    def delete_search(self, search_id: str) -> bool:
-        search = self.get_search(search_id)
-        if search is None:
-            return False
-        if str(search.status) in {"PENDING", "RUNNING", "CANCEL_REQUESTED"}:
-            raise ValueError("Stop the search before deleting it")
+    def delete_searches(self, search_ids: list[str] | None = None) -> list[str]:
+        query = self._session.query(Search)
+        if search_ids is not None:
+            requested_ids = list(dict.fromkeys(str(item) for item in search_ids if item))
+            if not requested_ids:
+                return []
+            query = query.filter(Search.id.in_(requested_ids))
 
+        searches = query.all()
+        active_ids = [
+            str(search.id)
+            for search in searches
+            if str(search.status) in {"PENDING", "RUNNING", "CANCEL_REQUESTED"}
+        ]
+        if active_ids:
+            raise ValueError(
+                "Interrompa as pesquisas em andamento antes de excluí-las: "
+                + ", ".join(active_ids)
+            )
+
+        target_ids = [str(search.id) for search in searches]
+        if not target_ids:
+            return []
         result_ids = [
             item[0]
             for item in self._session.query(SearchResult.id)
-            .filter(SearchResult.search_id == search_id)
+            .filter(SearchResult.search_id.in_(target_ids))
             .all()
         ]
         if result_ids:
             self._session.query(Evidence).filter(Evidence.result_id.in_(result_ids)).delete(
                 synchronize_session=False
             )
-        self._session.query(SearchResult).filter(SearchResult.search_id == search_id).delete(
+        self._session.query(SearchResult).filter(SearchResult.search_id.in_(target_ids)).delete(
             synchronize_session=False
         )
-        self._session.query(SearchTask).filter(SearchTask.search_id == search_id).delete(
+        self._session.query(SearchTask).filter(SearchTask.search_id.in_(target_ids)).delete(
             synchronize_session=False
         )
-        self._session.query(SearchPerson).filter(SearchPerson.search_id == search_id).delete(
+        self._session.query(SearchPerson).filter(SearchPerson.search_id.in_(target_ids)).delete(
             synchronize_session=False
         )
-        self._session.query(SearchSource).filter(SearchSource.search_id == search_id).delete(
+        self._session.query(SearchSource).filter(SearchSource.search_id.in_(target_ids)).delete(
             synchronize_session=False
         )
-        self._session.query(Search).filter(Search.id == search_id).delete(
+        self._session.query(Search).filter(Search.id.in_(target_ids)).delete(
             synchronize_session=False
         )
         self._session.commit()
-        return True
+        return target_ids
+
+    def delete_search(self, search_id: str) -> bool:
+        return search_id in self.delete_searches([search_id])
 
     def update_search_source(
         self,
