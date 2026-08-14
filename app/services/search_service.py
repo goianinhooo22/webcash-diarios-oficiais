@@ -24,6 +24,7 @@ from app.services.edition_content_cache import EditionContentCache
 from app.services.found_name_extractor import extract_found_name
 from app.services.name_matching_service import NameMatchingService
 from app.utils.names import normalize_name
+from app.utils.text_normalization import normalize_text
 
 
 class _SearchCancelled(Exception):
@@ -1235,15 +1236,43 @@ class SearchService:
             if self._cancel_requested(search_id):
                 raise _SearchCancelled
             page_text = str(page.get("text") or "")
-            excerpt = self._find_excerpt(page_text, normalized_person)
-            if not excerpt:
+            excerpts = self._find_excerpts(page_text, normalized_person)
+            if not excerpts:
                 continue
 
-            category, act_effect = self._classification.classify_with_effect(excerpt)
-            if not self._classification.is_relevant(category):
+            classified_excerpts: list[tuple[int, str, str, str]] = []
+            person_classifier = getattr(
+                self._classification,
+                "classify_with_effect_for_person",
+                None,
+            )
+            for candidate_excerpt in excerpts:
+                if callable(person_classifier):
+                    category, act_effect = person_classifier(
+                        candidate_excerpt,
+                        person_name,
+                    )
+                else:
+                    category, act_effect = self._classification.classify_with_effect(
+                        candidate_excerpt
+                    )
+                if not self._classification.is_relevant(category):
+                    continue
+                if not category_allowed_for_scope(source_code, category):
+                    continue
+                death_priority = int(
+                    category in {"DEATH", "BENEFICIARY_DEATH"}
+                )
+                classified_excerpts.append(
+                    (death_priority, candidate_excerpt, category, act_effect)
+                )
+
+            if not classified_excerpts:
                 continue
-            if not category_allowed_for_scope(source_code, category):
-                continue
+            _, excerpt, category, act_effect = max(
+                classified_excerpts,
+                key=lambda item: item[0],
+            )
 
             page_number = str(page.get("page") or "")
             source_url = str(metadata.get("file_url") or metadata.get("original_url") or "")
@@ -1304,26 +1333,37 @@ class SearchService:
 
     @staticmethod
     def _find_excerpt(page_text: str, normalized_person: str) -> str | None:
+        excerpts = SearchService._find_excerpts(page_text, normalized_person)
+        return excerpts[0] if excerpts else None
+
+    @staticmethod
+    def _find_excerpts(page_text: str, normalized_person: str) -> list[str]:
         lines = [" ".join(line.split()) for line in page_text.splitlines() if line.strip()]
         if not lines:
-            return None
+            return []
 
-        # Localiza o menor conjunto de linhas que contém o nome. Isso cobre PDFs
-        # que quebram um nome entre duas ou três linhas, como tabelas do DOE-TO.
-        anchor: tuple[int, int] | None = None
-        for start_index in range(len(lines)):
-            for end_index in range(start_index, min(len(lines), start_index + 4)):
+        # Localiza todas as ocorrências do nome, preferindo o menor conjunto de
+        # linhas. Assim, um ato de óbito não é ignorado só porque o nome apareceu
+        # antes na mesma página em outro contexto.
+        anchors: list[tuple[int, int]] = []
+        for block_size in range(1, 5):
+            for start_index in range(len(lines)):
+                end_index = start_index + block_size - 1
+                if end_index >= len(lines):
+                    continue
                 block = "\n".join(lines[start_index : end_index + 1])
-                if normalized_person in normalize_name(block):
-                    anchor = (start_index, end_index)
-                    break
-            if anchor is not None:
-                break
+                if normalized_person not in normalize_name(block):
+                    continue
+                if any(
+                    start_index <= existing_end and end_index >= existing_start
+                    for existing_start, existing_end in anchors
+                ):
+                    continue
+                anchors.append((start_index, end_index))
 
-        if anchor is None:
-            return None
-
-        anchor_start, anchor_end = anchor
+        if not anchors:
+            return []
+        anchors.sort()
 
         def is_row_number(index: int) -> bool:
             return bool(re.fullmatch(r"\d{1,4}", lines[index]))
@@ -1332,28 +1372,64 @@ class SearchService:
             compact = re.sub(r"\s+", "", lines[index])
             return bool(re.fullmatch(r"\d{4,}(?:[/.-]\d+)?", compact))
 
-        # Em tabelas, procura o início do registro atual: número sequencial seguido
-        # pela matrícula. O recorte termina antes do próximo registro, preservando
-        # cargo, tipo do ato e período sem trazer dados da pessoa anterior.
-        record_start: int | None = None
-        for index in range(anchor_start, max(-1, anchor_start - 8), -1):
-            if index + 1 < len(lines) and is_row_number(index) and is_registration(index + 1):
-                record_start = index
-                break
+        def is_act_heading(index: int) -> bool:
+            normalized_line = normalize_text(lines[index])
+            return bool(
+                re.match(
+                    r"^(?:PORTARIA|ATO(?:\s|$)|DECRETO|RESOLUCAO|EDITAL|"
+                    r"INSTRUCAO\s+NORMATIVA|DESPACHO)\b",
+                    normalized_line,
+                )
+            )
 
-        if record_start is not None:
-            record_end = min(len(lines), anchor_end + 10)
-            for index in range(anchor_end + 1, min(len(lines) - 1, anchor_end + 20)):
-                if is_row_number(index) and is_registration(index + 1):
-                    record_end = index
+        excerpts: list[str] = []
+        for anchor_start, anchor_end in anchors:
+            # Em tabelas, procura o início do registro atual: número sequencial
+            # seguido pela matrícula, terminando antes do próximo registro.
+            record_start: int | None = None
+            for index in range(anchor_start, max(-1, anchor_start - 8), -1):
+                if (
+                    index + 1 < len(lines)
+                    and is_row_number(index)
+                    and is_registration(index + 1)
+                ):
+                    record_start = index
                     break
-            return "\n".join(lines[record_start:record_end])[:2500]
 
-        # Atos em texto corrido continuam usando contexto dos dois lados, agora
-        # ancorado diretamente no nome em vez de no primeiro bloco que o alcança.
-        start = max(0, anchor_start - 5)
-        end = min(len(lines), anchor_end + 7)
-        return "\n".join(lines[start:end])[:2500]
+            if record_start is not None:
+                record_end = min(len(lines), anchor_end + 10)
+                for index in range(
+                    anchor_end + 1,
+                    min(len(lines) - 1, anchor_end + 20),
+                ):
+                    if is_row_number(index) and is_registration(index + 1):
+                        record_end = index
+                        break
+                excerpt = "\n".join(lines[record_start:record_end])[:2500]
+            else:
+                # Em atos corridos, usa o cabeçalho da própria portaria e para
+                # antes do próximo ato. Isso alcança conclusões que aparecem
+                # várias linhas depois do nome, sem misturar outra publicação.
+                start = max(0, anchor_start - 5)
+                act_start: int | None = None
+                for index in range(anchor_start, max(-1, anchor_start - 50), -1):
+                    if is_act_heading(index):
+                        act_start = index
+                        start = index
+                        break
+
+                end = min(len(lines), anchor_end + 7)
+                if act_start is not None:
+                    end = min(len(lines), anchor_end + 50)
+                    for index in range(anchor_end + 1, end):
+                        if is_act_heading(index):
+                            end = index
+                            break
+                excerpt = "\n".join(lines[start:end])[:2500]
+
+            if excerpt not in excerpts:
+                excerpts.append(excerpt)
+        return excerpts
 
     @staticmethod
     def _classify_error(exc: Exception) -> str:

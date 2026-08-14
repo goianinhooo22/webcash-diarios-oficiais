@@ -40,6 +40,7 @@ _EFFECT_PRIORITY = {
     "REVERSED": 8,
     "GRANTED": 8,
     "REQUESTED": 9,
+    "DEATH_RECORDED": 10,
 }
 
 

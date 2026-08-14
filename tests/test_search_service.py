@@ -504,3 +504,52 @@ Licença Maternidade
     assert "08/02/2026 a\n08/04/2026" in excerpt
     assert "JORDANNA DA SILVA NEVES" not in excerpt
     assert "MARIA DA SILVA" not in excerpt
+
+
+def test_excerpt_finds_later_death_act_when_name_appears_twice_on_page() -> None:
+    page_text = "\n".join(
+        [
+            "PORTARIA Nº 10",
+            "Designa JOAO DA SILVA para comissão administrativa.",
+            *[f"Linha intermediária {index}" for index in range(20)],
+            "PORTARIA Nº 11",
+            "Dispõe sobre a concessão do benefício de Pensão por Morte",
+            "do ex-segurado JOAO DA SILVA.",
+            "Art. 1º Conceder o benefício à dependente habilitada.",
+        ]
+    )
+
+    excerpts = SearchService._find_excerpts(page_text, "JOAO DA SILVA")
+
+    assert len(excerpts) == 2
+    assert "Designa JOAO DA SILVA" in excerpts[0]
+    assert "Pensão por Morte" in excerpts[1]
+    assert "ex-segurado JOAO DA SILVA" in excerpts[1]
+
+
+def test_prose_excerpt_reaches_death_conclusion_and_stops_before_next_act() -> None:
+    page_text = "\n".join(
+        [
+            "PORTARIA Nº 1125/2021/GASEC, DE 22 DE SETEMBRO DE 2021.",
+            "O SECRETÁRIO DE ESTADO DA ADMINISTRAÇÃO resolve:",
+            "Art. 1º CONCEDER a evolução funcional ao ex-servidor público",
+            "ADELMO TOSTA DE LACERDA, Número Funcional 221299/3, Motorista,",
+            *[f"Informação funcional {index}" for index in range(14)],
+            "Art. 2º Incumbirá ao IGEPREV a implementação do efeito financeiro",
+            "em razão do falecimento.",
+            "Art. 3º Esta Portaria entra em vigor na data de sua publicação.",
+            "ATO DECLARATÓRIO DE EXTINÇÃO Nº 792/2021/GASEC/SECAD",
+            "NOME DE OUTRA PESSOA",
+        ]
+    )
+
+    excerpt = SearchService._find_excerpt(
+        page_text,
+        "ADELMO TOSTA DE LACERDA",
+    )
+
+    assert excerpt is not None
+    assert excerpt.startswith("PORTARIA Nº 1125/2021/GASEC")
+    assert "em razão do falecimento" in excerpt
+    assert "ATO DECLARATÓRIO DE EXTINÇÃO" not in excerpt
+    assert "NOME DE OUTRA PESSOA" not in excerpt

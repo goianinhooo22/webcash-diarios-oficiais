@@ -31,6 +31,8 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "IGEPREV · etapa 1 de 2" in content
     assert "IGEPREV · etapa 2 de 2" in content
     assert "Conferência previdenciária concluída" in content
+    assert 'BENEFICIARY_DEATH: "Óbito registrado"' in content
+    assert 'DEATH_RECORDED: "Falecimento identificado"' in content
     assert "Nome pesquisado" in content
     assert "Nome encontrado no Diário" in content
     assert '"NOME DO SERVIDOR"' in content
