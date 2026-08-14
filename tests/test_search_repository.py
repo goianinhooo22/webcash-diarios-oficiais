@@ -79,6 +79,61 @@ def test_search_can_be_cancelled_and_deleted_with_related_rows() -> None:
     assert repository.list_search_people(search_id) == []
 
 
+def test_multiple_searches_can_be_deleted_without_removing_unselected_search() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    searches = [
+        repository.create_search(
+            names=[name],
+            start_date=datetime(2026, 1, 1),
+            end_date=datetime(2026, 1, 31),
+            source_codes=["GURUPI_PREF"],
+        )
+        for name in ["Ana Costa", "Bia Lima", "Clara Souza"]
+    ]
+    for search in searches:
+        repository.finalize_search_cancel(search.id)
+    search_ids = [search.id for search in searches]
+
+    deleted_ids = repository.delete_searches([search_ids[0], search_ids[2]])
+
+    assert set(deleted_ids) == {search_ids[0], search_ids[2]}
+    assert repository.get_search(search_ids[1]) is not None
+    assert len(repository.list_searches()) == 1
+
+
+def test_bulk_delete_rejects_active_searches_without_partial_deletion() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    active = repository.create_search(
+        names=["Ana Costa"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        source_codes=["GURUPI_PREF"],
+    )
+    terminal = repository.create_search(
+        names=["Bia Lima"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 31),
+        source_codes=["GURUPI_PREF"],
+    )
+    repository.finalize_search_cancel(terminal.id)
+
+    try:
+        repository.delete_searches()
+    except ValueError as exc:
+        assert "andamento" in str(exc)
+    else:
+        raise AssertionError("A exclusão total não pode apagar uma pesquisa ativa")
+
+    assert repository.get_search(active.id) is not None
+    assert repository.get_search(terminal.id) is not None
+
+
 def test_search_left_running_by_restart_is_recovered_as_cancelled() -> None:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)

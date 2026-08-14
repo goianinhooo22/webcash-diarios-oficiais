@@ -8,10 +8,12 @@ from app.api.routes import admin, ai, gurupi_bulk, persons, publications, result
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.tls import configure_system_trust_store
+from app.core.version import APP_VERSION
 from app.database.repositories.search_repository import SearchRepository
 from app.database.session import configure_database
 from app.services.search_coordinator import search_coordinator
 from app.services.edition_text_index import get_shared_edition_text_index
+from app.services.version_history import synchronize_history_version
 
 configure_logging()
 configure_system_trust_store()
@@ -25,6 +27,7 @@ async def lifespan(_: FastAPI):
     repository = SearchRepository()
     try:
         repository.recover_interrupted_searches()
+        synchronize_history_version(repository)
     finally:
         repository.close()
     try:
@@ -33,7 +36,7 @@ async def lifespan(_: FastAPI):
         search_coordinator.shutdown()
 
 
-app = FastAPI(title="Diários Oficiais Search", version="0.3.0-beta", lifespan=lifespan)
+app = FastAPI(title="Diários Oficiais Search", version=APP_VERSION, lifespan=lifespan)
 
 app.include_router(searches.router, prefix="/api")
 app.include_router(gurupi_bulk.router, prefix="/api")

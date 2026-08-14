@@ -49,6 +49,8 @@ Os demais convênios serão adicionados gradualmente em versões futuras.
 - retorno automático à pesquisa oficial tradicional se o índice local ficar indisponível;
 - porcentagem total contínua, inclusive quando a pesquisa passa de uma fonte para outra;
 - aviso na interface mostrando quando a base local está disponível e quantas edições foram indexadas;
+- seleção e exclusão de várias pesquisas ou de todo o histórico de uma vez;
+- limpeza automática do histórico quando a versão do aplicativo muda, preservando a base indexada;
 - conferência de óbitos no Diário Oficial preservada e vinculada ao servidor pesquisado;
 - 170 testes automatizados aprovados, incluindo concorrência, interrupção e equivalência dos resultados.
 
@@ -57,6 +59,10 @@ aproximadamente 22 minutos e 53 segundos para cerca de 20 segundos depois que as
 edições estavam indexadas. SECAD e IGEPREV juntos concluíram o mesmo período em
 cerca de 43 segundos. O tempo pode variar conforme o computador, a internet e a
 quantidade de edições novas.
+
+A quantidade de edições indexadas mostrada no topo não é um limite de pesquisa.
+Ela informa apenas quantas edições já foram preparadas neste computador para
+consultas mais rápidas e aumenta automaticamente conforme novos períodos são usados.
 
 As notas completas estão em [`docs/releases/v0.3.0-beta.md`](docs/releases/v0.3.0-beta.md).
 As melhorias anteriores permanecem documentadas em

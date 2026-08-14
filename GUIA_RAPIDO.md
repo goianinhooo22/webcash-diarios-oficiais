@@ -23,6 +23,17 @@ informações, e o sistema mantém a pesquisa tradicional como alternativa segur
 
 A primeira consulta a edições ainda não armazenadas pode demorar mais. Depois de
 indexadas, essas edições podem ser consultadas novamente com muito mais rapidez.
+A quantidade exibida no topo é apenas o tamanho atual dessa base e não limita o
+período nem o total de edições que podem ser pesquisadas.
+
+## Histórico de pesquisas
+
+O histórico permite selecionar e excluir várias pesquisas ou apagar todas de uma
+vez. Pesquisas em andamento devem ser interrompidas antes da exclusão.
+
+Quando uma nova versão do WebCash é instalada sobre a pasta existente, o histórico
+anterior é limpo automaticamente. A base de edições indexadas é preservada para que
+o aplicativo não perca o ganho de velocidade.
 
 ## Como iniciar no Windows
 
