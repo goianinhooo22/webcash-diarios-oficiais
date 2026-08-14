@@ -595,6 +595,10 @@ class SearchRepository:
         status: str,
         error_type: str | None = None,
         error_message: str | None = None,
+        verification_status: str | None = None,
+        verification_processed: int | None = None,
+        verification_total: int | None = None,
+        verification_message: str | None = None,
     ) -> SearchSource:
         item = (
             self._session.query(SearchSource)
@@ -606,6 +610,14 @@ class SearchRepository:
         item.status = status
         item.error_type = error_type
         item.error_message = error_message[:1000] if error_message else None
+        if verification_status is not None:
+            item.verification_status = verification_status
+        if verification_processed is not None:
+            item.verification_processed = verification_processed
+        if verification_total is not None:
+            item.verification_total = verification_total
+        if verification_message is not None:
+            item.verification_message = verification_message[:1000]
         item.processed_at = datetime.now()
         self._session.commit()
         return item

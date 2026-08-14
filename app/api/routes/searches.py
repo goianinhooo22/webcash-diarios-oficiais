@@ -53,6 +53,21 @@ def _serialize_search(search: object) -> dict[str, object]:
         progress_detail = "Encerrando a etapa atual com segurança..."
     elif status == "PENDING":
         progress_detail = "Aguardando o início da pesquisa..."
+    elif (
+        status == "RUNNING"
+        and total_tasks
+        and finished_tasks >= total_tasks - 1
+        and int(getattr(search, "progress_percentage", 0) or 0) >= 95
+    ):
+        total_candidates = int(getattr(running_task, "total_candidates", 0) or 0)
+        processed_candidates = int(getattr(running_task, "processed_candidates", 0) or 0)
+        if total_candidates:
+            progress_detail = (
+                "Conferindo casos sem conclusão em todas as edições oficiais · "
+                f"edição {min(total_candidates, processed_candidates + 1)} de {total_candidates}"
+            )
+        else:
+            progress_detail = "Preparando a conferência previdenciária completa..."
     elif status == "RUNNING" and total_tasks:
         current_task = min(total_tasks, finished_tasks + 1)
         unit = "nome" if total_sources <= 1 else "etapa de nome e convênio"
@@ -105,6 +120,10 @@ def _serialize_source(source: object) -> dict[str, object]:
         "status": getattr(source, "status", None),
         "error_type": getattr(source, "error_type", None),
         "error_message": getattr(source, "error_message", None),
+        "verification_status": getattr(source, "verification_status", None),
+        "verification_processed": getattr(source, "verification_processed", 0),
+        "verification_total": getattr(source, "verification_total", 0),
+        "verification_message": getattr(source, "verification_message", None),
         "processed_at": getattr(source, "processed_at", None),
     }
 

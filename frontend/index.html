@@ -790,6 +790,8 @@
       }
 
       .source-alerts {
+        display: grid;
+        gap: 0.55rem;
         margin-bottom: 1rem;
       }
 
@@ -799,6 +801,21 @@
         color: #734000;
         padding: 0.75rem 0.85rem;
         font-size: 0.8rem;
+      }
+
+      .alert.is-info {
+        background: var(--blue-100);
+        color: var(--navy-800);
+      }
+
+      .alert.is-success {
+        background: var(--teal-100);
+        color: #05645d;
+      }
+
+      .alert.is-error {
+        background: var(--red-100);
+        color: var(--red-600);
       }
 
       .result-list {
@@ -1583,19 +1600,38 @@
       }
 
       function renderSourceAlerts(search) {
+        const alerts = [];
         const failed = (search.sources || []).filter((source) =>
           source.error_message || ["FAILED", "PARTIAL"].includes(source.status)
         );
-        if (!failed.length) {
-          elements.sourceAlerts.innerHTML = "";
-          return;
+        if (failed.length) {
+          const names = failed.map((source) => sourceName(source.source_id)).join(", ");
+          alerts.push(`
+            <div class="alert is-error">
+              Atenção: houve dificuldade ao consultar ${escapeHtml(names)}. Um resultado vazio nessas fontes não deve ser considerado conclusivo.
+            </div>
+          `);
         }
-        const names = failed.map((source) => sourceName(source.source_id)).join(", ");
-        elements.sourceAlerts.innerHTML = `
-          <div class="alert">
-            Atenção: houve dificuldade ao consultar ${escapeHtml(names)}. Um resultado vazio nessas fontes não deve ser considerado conclusivo.
-          </div>
-        `;
+
+        (search.sources || []).forEach((source) => {
+          const verificationStatus = String(source.verification_status || "");
+          const processed = Number(source.verification_processed) || 0;
+          const total = Number(source.verification_total) || 0;
+          if (verificationStatus === "PRIMARY_RUNNING") {
+            alerts.push('<div class="alert is-info"><strong>IGEPREV · etapa 1 de 2:</strong> pesquisando os nomes no índice oficial.</div>');
+          } else if (verificationStatus === "FULL_RUNNING") {
+            const count = total ? ` ${processed} de ${total} edições conferidas.` : " Preparando a listagem completa.";
+            alerts.push(`<div class="alert is-info"><strong>IGEPREV · etapa 2 de 2:</strong> conferindo os nomes sem conclusão em todas as edições oficiais.${escapeHtml(count)}</div>`);
+          } else if (verificationStatus === "COMPLETED") {
+            alerts.push(`<div class="alert is-success"><strong>Conferência previdenciária concluída:</strong> ${escapeHtml(source.verification_message || "todas as edições oficiais do período foram verificadas.")}</div>`);
+          } else if (verificationStatus === "NOT_REQUIRED") {
+            alerts.push(`<div class="alert is-success"><strong>Conferência previdenciária:</strong> ${escapeHtml(source.verification_message || "todos os nomes já receberam conclusão na pesquisa principal.")}</div>`);
+          } else if (verificationStatus === "INCOMPLETE") {
+            alerts.push(`<div class="alert is-error"><strong>Conferência previdenciária incompleta:</strong> ${escapeHtml(source.verification_message || "o resultado vazio não pode ser tratado como conclusivo.")}</div>`);
+          }
+        });
+
+        elements.sourceAlerts.innerHTML = alerts.join("");
       }
 
       function sourceName(code) {
@@ -1664,6 +1700,9 @@
         const results = data.results || [];
         const status = String(search.status || "PENDING");
         const active = isSearchActive(status);
+        const officialVerificationCompleted = (search.sources || []).some((source) =>
+          ["COMPLETED", "NOT_REQUIRED"].includes(String(source.verification_status || ""))
+        );
         state.resultData = data;
         elements.resultsSection.hidden = false;
         elements.exportLink.href = `/api/searches/${encodeURIComponent(search.search_id)}/report.csv`;
@@ -1680,7 +1719,9 @@
         } else {
           elements.resultsSubtitle.textContent = results.length
             ? `${results.length} ${results.length === 1 ? "ocorrência encontrada" : "ocorrências encontradas"}. Revise os itens antes de utilizar o relatório.`
-            : "Nenhuma ocorrência relevante foi localizada nas fontes concluídas.";
+            : officialVerificationCompleted
+              ? "Nenhuma ocorrência relevante foi localizada após a pesquisa principal e a conferência de todas as edições oficiais do período."
+              : "Nenhuma ocorrência relevante foi localizada nas fontes concluídas.";
         }
         renderProgress(search);
         renderSummary(search, results);

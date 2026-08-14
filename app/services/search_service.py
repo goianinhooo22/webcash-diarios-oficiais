@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.database.repositories.search_repository import SearchRepository
 from app.database.session import database_write_lock
 from app.parsers.pdf_parser import PDFParser
-from app.services.candidate_discovery import discover_candidates
+from app.services.candidate_discovery import discover_candidates, list_editions_complete
 from app.services.classification_service import ClassificationService
 from app.services.edition_content_cache import EditionContentCache
 from app.services.found_name_extractor import extract_found_name
@@ -28,6 +28,9 @@ from app.utils.names import normalize_name
 
 class _SearchCancelled(Exception):
     pass
+
+
+_FULL_OFFICIAL_VERIFICATION_SOURCES = frozenset({"TOCANTINS_IGEPREV"})
 
 
 class SearchService:
@@ -432,7 +435,21 @@ class SearchService:
 
             adapter = get_adapter(source_code)
             physical_source_id = get_physical_source_id(source_code)
-            self._repository.update_search_source(search.id, source_code, status="RUNNING")
+            source_update: dict[str, object] = {"status": "RUNNING"}
+            if source_code in _FULL_OFFICIAL_VERIFICATION_SOURCES:
+                source_update.update(
+                    verification_status="PRIMARY_RUNNING",
+                    verification_processed=0,
+                    verification_total=0,
+                    verification_message=(
+                        "Executando a pesquisa principal do IGEPREV no índice oficial."
+                    ),
+                )
+            self._repository.update_search_source(
+                search.id,
+                source_code,
+                **source_update,
+            )
 
             source_successes = 0
             source_failures = 0
@@ -640,6 +657,70 @@ class SearchService:
                         ),
                     )
 
+            if task_tracking and source_code in _FULL_OFFICIAL_VERIFICATION_SOURCES:
+                refreshed_results = (
+                    list(result_lister(search.id)) if callable(result_lister) else []
+                )
+                resolved_names = {
+                    normalize_name(str(result.original_name))
+                    for result in refreshed_results
+                    if str(getattr(result, "source_id", "")) == source_code
+                }
+                unresolved_items = [
+                    (task, people_by_id.get(str(task.person_id), ""))
+                    for task in source_tasks
+                    if normalize_name(people_by_id.get(str(task.person_id), ""))
+                    not in resolved_names
+                ]
+                if unresolved_items:
+                    try:
+                        verified_results, verified_edition_keys = (
+                            self._verify_unresolved_names_against_full_period(
+                                search_id=search.id,
+                                source_code=source_code,
+                                adapter=adapter,
+                                unresolved_items=unresolved_items,
+                                start_date=start_date,
+                                end_date=end_date,
+                                edition_cache=edition_cache,
+                            )
+                        )
+                        total_results += verified_results
+                        edition_keys.update(verified_edition_keys)
+                    except _SearchCancelled:
+                        self._mark_cancelled(search.id)
+                        return
+                    except Exception as exc:
+                        source_failures += 1
+                        last_error_type = self._classify_error(exc)
+                        last_error_message = str(exc)
+                        self._repository.update_search_source(
+                            search.id,
+                            source_code,
+                            status="RUNNING",
+                            verification_status="INCOMPLETE",
+                            verification_message=last_error_message,
+                        )
+                        sentinel_task = unresolved_items[0][0]
+                        task_updater(
+                            search.id,
+                            str(sentinel_task.person_id),
+                            source_code,
+                            status="FAILED",
+                            error_type="FULL_VERIFICATION_INCOMPLETE",
+                            error_message=last_error_message,
+                        )
+                else:
+                    self._repository.update_search_source(
+                        search.id,
+                        source_code,
+                        status="RUNNING",
+                        verification_status="NOT_REQUIRED",
+                        verification_message=(
+                            "Todos os nomes já receberam uma conclusão na pesquisa principal oficial."
+                        ),
+                    )
+
             if task_tracking and source_tasks:
                 refreshed_tasks = [
                     task
@@ -696,6 +777,224 @@ class SearchService:
             total_results=total_results,
             progress_percentage=100,
         )
+
+    def _verify_unresolved_names_against_full_period(
+        self,
+        *,
+        search_id: str,
+        source_code: str,
+        adapter: Any,
+        unresolved_items: list[tuple[Any, str]],
+        start_date: datetime,
+        end_date: datetime,
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]],
+    ) -> tuple[int, set[str]]:
+        """Confere nomes sem conclusão contra todas as edições oficiais do período."""
+        normalized_items = [
+            (task, name, normalize_name(name))
+            for task, name in unresolved_items
+            if name and normalize_name(name)
+        ]
+        if not normalized_items:
+            return 0, set()
+
+        sentinel_task = normalized_items[0][0]
+        sentinel_person_id = str(sentinel_task.person_id)
+        self._repository.update_search_task(
+            search_id,
+            sentinel_person_id,
+            source_code,
+            status="RUNNING",
+            total_candidates=0,
+            processed_candidates=0,
+        )
+        self._repository.update_search_source(
+            search_id,
+            source_code,
+            status="RUNNING",
+            verification_status="FULL_RUNNING",
+            verification_processed=0,
+            verification_total=0,
+            verification_message=(
+                "Conferindo os nomes sem conclusão em todas as edições oficiais do período."
+            ),
+        )
+        self._repository.update_search(
+            search_id,
+            status="RUNNING",
+            progress_percentage=95,
+        )
+
+        candidates = list_editions_complete(adapter, start_date, end_date)
+        if not candidates:
+            raise SourceStructureChangedError(
+                "A conferência previdenciária não conseguiu listar as edições oficiais do período"
+            )
+
+        total_candidates = len(candidates)
+        physical_source_id = get_physical_source_id(source_code)
+        self._repository.update_search_task(
+            search_id,
+            sentinel_person_id,
+            source_code,
+            status="RUNNING",
+            total_candidates=total_candidates,
+            processed_candidates=0,
+        )
+        self._repository.update_search_source(
+            search_id,
+            source_code,
+            status="RUNNING",
+            verification_status="FULL_RUNNING",
+            verification_processed=0,
+            verification_total=total_candidates,
+            verification_message=(
+                f"Conferência oficial completa preparada para {total_candidates} edições."
+            ),
+        )
+        self._repository.update_search(
+            search_id,
+            status="RUNNING",
+            total_editions=total_candidates,
+            progress_percentage=95,
+        )
+
+        saved_count = 0
+        edition_keys: set[str] = set()
+        failures: list[str] = []
+
+        for candidate_index, raw_result in enumerate(candidates, start=1):
+            if self._cancel_requested(search_id):
+                raise _SearchCancelled
+
+            metadata = adapter.normalize_metadata(raw_result)
+            external_id = str(metadata.get("edition_id") or "").strip()
+            if not external_id:
+                failures.append("edição sem identificador")
+                continue
+            edition_keys.add(f"{physical_source_id}:{external_id}")
+
+            try:
+                def download_and_extract() -> tuple[list[dict[str, Any]], str]:
+                    pdf_bytes = adapter.download_edition(external_id)
+                    if self._cancel_requested(search_id):
+                        raise _SearchCancelled
+                    pages = self._pdf_parser.extract_pages(pdf_bytes)
+                    return pages, hashlib.sha256(pdf_bytes).hexdigest()
+
+                pages, file_hash, _cache_hit = self._edition_content_cache.get_or_create(
+                    physical_source_id,
+                    external_id,
+                    download_and_extract,
+                )
+                if not any(str(page.get("text") or "").strip() for page in pages):
+                    raise ValueError("OCR_REQUIRED")
+
+                with database_write_lock:
+                    try:
+                        self._repository.ensure_source(adapter.get_source_info())
+                        edition = self._repository.ensure_edition(physical_source_id, metadata)
+                        self._commit_pending()
+                    except Exception:
+                        self._rollback_pending()
+                        raise
+                edition_cache[str(edition.id)] = (pages, file_hash)
+
+                matching_names: set[str] = set()
+                for page in pages:
+                    normalized_page = normalize_name(str(page.get("text") or ""))
+                    if not normalized_page:
+                        continue
+                    for _task, name, normalized_name in normalized_items:
+                        if normalized_name in normalized_page:
+                            matching_names.add(name)
+
+                for name in matching_names:
+                    saved_count += self._process_candidate(
+                        search_id=search_id,
+                        person_name=name,
+                        source_code=source_code,
+                        adapter=adapter,
+                        raw_result=raw_result,
+                        edition_cache=edition_cache,
+                    )
+            except _SearchCancelled:
+                raise
+            except Exception as exc:
+                failures.append(f"edição {external_id}: {exc}")
+
+            self._repository.update_search_task(
+                search_id,
+                sentinel_person_id,
+                source_code,
+                status="RUNNING",
+                total_candidates=total_candidates,
+                processed_candidates=candidate_index,
+            )
+            self._repository.update_search(
+                search_id,
+                status="RUNNING",
+                total_editions=total_candidates,
+                total_results=saved_count,
+                progress_percentage=min(
+                    99,
+                    95 + int((candidate_index / max(1, total_candidates)) * 4),
+                ),
+            )
+            if candidate_index == total_candidates or candidate_index % 5 == 0:
+                self._repository.update_search_source(
+                    search_id,
+                    source_code,
+                    status="RUNNING",
+                    verification_status="FULL_RUNNING",
+                    verification_processed=candidate_index,
+                    verification_total=total_candidates,
+                    verification_message=(
+                        f"Conferindo edição oficial {candidate_index} de {total_candidates}."
+                    ),
+                )
+
+        if failures:
+            message = (
+                f"A conferência previdenciária ficou incompleta em {len(failures)} "
+                f"de {total_candidates} edições. Primeiro erro: {failures[0]}"
+            )
+            self._repository.update_search_source(
+                search_id,
+                source_code,
+                status="RUNNING",
+                verification_status="INCOMPLETE",
+                verification_processed=total_candidates - len(failures),
+                verification_total=total_candidates,
+                verification_message=message,
+            )
+            raise RuntimeError(message)
+
+        for task, _name, _normalized_name in normalized_items:
+            self._repository.update_search_task(
+                search_id,
+                str(task.person_id),
+                source_code,
+                status="COMPLETED",
+                error_type=None,
+                error_message=None,
+                total_candidates=total_candidates,
+                processed_candidates=total_candidates,
+            )
+
+        self._repository.update_search_source(
+            search_id,
+            source_code,
+            status="RUNNING",
+            verification_status="COMPLETED",
+            verification_processed=total_candidates,
+            verification_total=total_candidates,
+            verification_message=(
+                f"Conferência concluída nas {total_candidates} edições oficiais do período."
+            ),
+        )
+
+        return saved_count, edition_keys
 
     def _prefetch_candidate_batch(
         self,

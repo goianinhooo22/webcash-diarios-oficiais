@@ -26,6 +26,28 @@ def test_running_search_explains_current_name_and_edition() -> None:
     assert response["progress_detail"] == "Analisando nome 2 de 3 · edição 5 de 14"
 
 
+def test_running_search_explains_full_previdenciary_verification() -> None:
+    search = SimpleNamespace(
+        id="search-verification-test",
+        status="RUNNING",
+        total_sources=1,
+        total_editions=111,
+        total_results=0,
+        progress_percentage=97,
+        tasks=[
+            SimpleNamespace(status="COMPLETED", total_candidates=2, processed_candidates=2),
+            SimpleNamespace(status="RUNNING", total_candidates=111, processed_candidates=40),
+        ],
+    )
+
+    response = searches._serialize_search(search)
+
+    assert response["progress_detail"] == (
+        "Conferindo casos sem conclusão em todas as edições oficiais · "
+        "edição 41 de 111"
+    )
+
+
 def test_resume_route_queues_background_processing_and_preserves_search_id(monkeypatch) -> None:
     search = SimpleNamespace(
         id="search-resume-test",

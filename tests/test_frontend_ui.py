@@ -28,6 +28,9 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="formMessage"' not in content
     assert "setProgressNotice" in content
     assert 'progressPanel.classList.toggle("is-warning"' in content
+    assert "IGEPREV · etapa 1 de 2" in content
+    assert "IGEPREV · etapa 2 de 2" in content
+    assert "Conferência previdenciária concluída" in content
     assert "Nome pesquisado" in content
     assert "Nome encontrado no Diário" in content
     assert '"NOME DO SERVIDOR"' in content

@@ -295,6 +295,87 @@ def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_on
     assert any(value is not None and 0 < value < 100 for value in repository.progress_updates)
 
 
+def test_igeprev_verifies_unresolved_name_in_all_official_editions(monkeypatch) -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    repository = SearchRepository(session=Session())
+    downloads = 0
+
+    candidate = {
+        "edition_id": "igeprev-1",
+        "edition_number": "7100",
+        "publication_date": datetime(2026, 7, 1),
+        "original_url": "https://diariooficial.to.gov.br/busca",
+        "file_url": "https://doe.to.gov.br/diario/igeprev-1/download",
+    }
+
+    class FakeAdapter:
+        def get_source_info(self):
+            return {
+                "id": "TOCANTINS_DOE",
+                "code": "TOCANTINS_DOE",
+                "name": "Diário Oficial do Estado do Tocantins",
+            }
+
+        def normalize_metadata(self, raw):
+            return dict(raw)
+
+        def list_editions(self, start_date, end_date):
+            return [candidate]
+
+        def download_edition(self, edition_id: str) -> bytes:
+            nonlocal downloads
+            assert edition_id == "igeprev-1"
+            downloads += 1
+            return b"%PDF-fake-igeprev"
+
+    fake_adapter = FakeAdapter()
+    monkeypatch.setattr("app.services.search_service.get_adapter", lambda _code: fake_adapter)
+    monkeypatch.setattr(
+        "app.services.search_service.discover_candidates",
+        lambda _adapter, _name, _start, _end: [],
+    )
+
+    service = SearchService(repository=repository)
+    monkeypatch.setattr(
+        service._pdf_parser,
+        "extract_pages",
+        lambda _pdf: [
+            {
+                "page": 3,
+                "text": "Registra o óbito da aposentada MARIA TESTE e encerra o benefício.",
+            }
+        ],
+    )
+    search = service.create_search(
+        SimpleNamespace(
+            names=["MARIA TESTE"],
+            start_date=date(2026, 7, 1),
+            end_date=date(2026, 7, 31),
+            sources=["TOCANTINS_IGEPREV"],
+            unknown_convenio=False,
+        )
+    )
+
+    service._execute_search(
+        search,
+        ["MARIA TESTE"],
+        ["TOCANTINS_IGEPREV"],
+        datetime(2026, 7, 1),
+        datetime(2026, 7, 31),
+    )
+
+    results = repository.list_results(search.id)
+    source = repository.get_search_sources(search.id)[0]
+    assert downloads == 1
+    assert len(results) == 1
+    assert results[0].category == "BENEFICIARY_DEATH"
+    assert source.verification_status == "COMPLETED"
+    assert source.verification_processed == 1
+    assert source.verification_total == 1
+
+
 def test_resumed_search_processes_only_the_unfinished_name(monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
