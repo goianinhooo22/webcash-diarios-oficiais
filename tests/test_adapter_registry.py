@@ -19,6 +19,18 @@ def test_registered_scopes_include_implemented_city_and_state_scopes() -> None:
     assert "ARAGUAINA_PREV" in codes
     assert "GURUPI_PREF" in codes
     assert "GURUPI_PREV" in codes
+    assert {
+        "CARIRI_PREF",
+        "CARIRI_PREV",
+        "SAO_JOSE_DOS_CAMPOS_PREF",
+        "SAO_JOSE_DOS_CAMPOS_PREV",
+        "FORMOSO_DO_ARAGUAIA_PREF",
+        "FORMOSO_DO_ARAGUAIA_PREV",
+        "ARIQUEMES_PREF",
+        "ARIQUEMES_PREV",
+        "GUARAI_PREF",
+        "GUARAI_PREV",
+    }.issubset(codes)
 
 
 def test_palmas_scopes_share_same_physical_diary() -> None:
@@ -61,6 +73,28 @@ def test_gurupi_scopes_share_same_physical_diary() -> None:
     assert prev["physical_source_id"] == "GURUPI_DIARIO"
 
 
+def test_new_city_scopes_share_one_physical_diary_per_city() -> None:
+    pairs = {
+        "CARIRI": ("CARIRI_PREF", "CARIRI_PREV", "CARIRI_DIARIO"),
+        "SJC": (
+            "SAO_JOSE_DOS_CAMPOS_PREF",
+            "SAO_JOSE_DOS_CAMPOS_PREV",
+            "SAO_JOSE_DOS_CAMPOS_DIARIO",
+        ),
+        "FORMOSO": (
+            "FORMOSO_DO_ARAGUAIA_PREF",
+            "FORMOSO_DO_ARAGUAIA_PREV",
+            "FORMOSO_DO_ARAGUAIA_DIARIO",
+        ),
+        "ARIQUEMES": ("ARIQUEMES_PREF", "ARIQUEMES_PREV", "ARIQUEMES_DIARIO"),
+        "GUARAI": ("GUARAI_PREF", "GUARAI_PREV", "GUARAI_DIARIO"),
+    }
+
+    for pref, prev, physical in pairs.values():
+        assert get_physical_source_id(pref) == physical
+        assert get_physical_source_id(prev) == physical
+
+
 def test_get_adapter_returns_correct_physical_diary_adapter() -> None:
     palmas_adapter = get_adapter("PALMAS_PREF")
     tocantins_adapter = get_adapter("TOCANTINS_SECAD")
@@ -81,6 +115,18 @@ def test_get_adapter_returns_correct_physical_diary_adapter() -> None:
     assert {adapter.get_source_info()["behavior"] for adapter in (palmas_adapter, tocantins_adapter)} == {"generic"}
     assert araguaina_adapter.get_source_info()["behavior"] == "araguaina_api"
     assert gurupi_adapter.get_source_info()["behavior"] == "gurupi_portal"
+
+    new_behaviors = {
+        "CARIRI_PREF": "nucleogov_api",
+        "FORMOSO_DO_ARAGUAIA_PREF": "nucleogov_api",
+        "SAO_JOSE_DOS_CAMPOS_PREF": "sjc_portal",
+        "GUARAI_PREF": "wordpress_diary",
+        "ARIQUEMES_PREF": "sigpub_portal",
+    }
+    for code, behavior in new_behaviors.items():
+        adapter = get_adapter(code)
+        assert isinstance(adapter, DynamicSearchEngine)
+        assert adapter.get_source_info()["behavior"] == behavior
 
 
 def test_scope_category_filter_separates_functional_and_previdenciary_events() -> None:

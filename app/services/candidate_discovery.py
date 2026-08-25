@@ -63,11 +63,17 @@ def discover_candidates(
     discovered: list[dict[str, object]] = []
     seen: set[str] = set()
 
-    for query in build_name_query_variants(name):
+    queries = build_name_query_variants(name)
+    if not getattr(adapter, "supports_query_variants", True):
+        queries = queries[:1]
+
+    for query in queries:
         remote_results = adapter.search_remote(query, start_text, end_text)
         _append_unique(discovered, seen, remote_results)
+        if remote_results and getattr(adapter, "stop_after_first_success", False):
+            break
 
-    if discovered:
+    if discovered or getattr(adapter, "remote_search_authoritative", False):
         return discovered
 
     inclusive_days = (end_date.date() - start_date.date()).days + 1

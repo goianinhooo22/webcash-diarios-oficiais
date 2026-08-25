@@ -85,10 +85,127 @@ GURUPI_CONFIG = SourceConfigDefinition(
     request={"max_pages": 500},
 )
 
+CARIRI_CONFIG = SourceConfigDefinition(
+    source_id="CARIRI_DIARIO",
+    name="Diário Oficial do Município de Cariri do Tocantins",
+    city="Cariri do Tocantins",
+    state="TO",
+    entity_type="DIARY",
+    base_url="https://dom.cariri.to.gov.br",
+    search_path="/api/materias",
+    list_path="/api/diarios",
+    download_path_template="/api/diarios/{edition_id}",
+    parser="JSON",
+    behavior="nucleogov_api",
+    legacy_adapter_name="NucleoGovPortalStrategy",
+    request={
+        "headers": {"User-Agent": "WebCash-DiariosOficiais/0.4 (+auditoria de publicacoes oficiais)"},
+        "per_page": 100,
+        "max_pages": 20,
+    },
+    normalization={"date_format": "%Y-%m-%d"},
+)
+
+FORMOSO_DO_ARAGUAIA_CONFIG = SourceConfigDefinition(
+    source_id="FORMOSO_DO_ARAGUAIA_DIARIO",
+    name="Diário Oficial do Município de Formoso do Araguaia",
+    city="Formoso do Araguaia",
+    state="TO",
+    entity_type="DIARY",
+    base_url="https://diario.formosodoaraguaia.to.gov.br",
+    search_path="/api/materias",
+    list_path="/api/diarios",
+    download_path_template="/api/diarios/{edition_id}",
+    parser="JSON",
+    behavior="nucleogov_api",
+    legacy_adapter_name="NucleoGovPortalStrategy",
+    request={
+        "headers": {"User-Agent": "WebCash-DiariosOficiais/0.4 (+auditoria de publicacoes oficiais)"},
+        "per_page": 100,
+        "max_pages": 20,
+    },
+    normalization={"date_format": "%Y-%m-%d"},
+)
+
+SAO_JOSE_DOS_CAMPOS_CONFIG = SourceConfigDefinition(
+    source_id="SAO_JOSE_DOS_CAMPOS_DIARIO",
+    name="Diário do Município de São José dos Campos",
+    city="São José dos Campos",
+    state="SP",
+    entity_type="DIARY",
+    base_url="https://diariodomunicipio.sjc.sp.gov.br",
+    search_path="/busca/busca/buscar/query/{page}/di:{start_date}/df:{end_date}/",
+    list_path="/apifront/portal/edicoes/edicoes_from_data/",
+    download_path_template="/portal/edicoes/download/{edition_id}",
+    parser="JSON",
+    behavior="sjc_portal",
+    legacy_adapter_name="SjcPortalStrategy",
+    request={
+        "headers": {"User-Agent": "WebCash-DiariosOficiais/0.4 (+auditoria de publicacoes oficiais)"},
+        "page_size": 10,
+        "max_pages": 50,
+        "date_lookup_path_template": "/apifront/portal/edicoes/edicoes_from_data/{date}.json",
+    },
+    normalization={"date_format": "%Y-%m-%d"},
+)
+
+GUARAI_CONFIG = SourceConfigDefinition(
+    source_id="GUARAI_DIARIO",
+    name="Diário Oficial do Município de Guaraí",
+    city="Guaraí",
+    state="TO",
+    entity_type="DIARY",
+    base_url="https://guarai.to.gov.br",
+    search_path="/portal/wp-json/wp/v2/posts",
+    list_path="/portal/wp-json/wp/v2/posts",
+    download_path_template="/portal/?p={edition_id}",
+    parser="JSON",
+    behavior="wordpress_diary",
+    legacy_adapter_name="WordPressDiaryPortalStrategy",
+    request={
+        "headers": {"User-Agent": "WebCash-DiariosOficiais/0.4 (+auditoria de publicacoes oficiais)"},
+        "category_id": 90,
+        "per_page": 100,
+        "max_pages": 20,
+    },
+    normalization={"date_format": "%Y-%m-%d"},
+)
+
+ARIQUEMES_CONFIG = SourceConfigDefinition(
+    source_id="ARIQUEMES_DIARIO",
+    name="Diário Oficial dos Municípios de Rondônia - Ariquemes",
+    city="Ariquemes",
+    state="RO",
+    entity_type="DIARY",
+    base_url="https://www.diariomunicipal.com.br",
+    search_path="/arom/pesquisar",
+    list_path="/arom/pesquisar",
+    download_path_template="/arom/load/{edition_id}",
+    parser="HTML",
+    behavior="sigpub_portal",
+    legacy_adapter_name="SigpubPortalStrategy",
+    request={
+        "headers": {"User-Agent": "WebCash-DiariosOficiais/0.4 (+auditoria de publicacoes oficiais)"},
+        "entity_id": 1211,
+        "max_pages": 20,
+    },
+    normalization={"date_format": "%d/%m/%Y"},
+)
+
 
 BUILTIN_CONFIGS = {
     item.source_id: item
-    for item in (PALMAS_CONFIG, TOCANTINS_CONFIG, ARAGUAINA_CONFIG, GURUPI_CONFIG)
+    for item in (
+        PALMAS_CONFIG,
+        TOCANTINS_CONFIG,
+        ARAGUAINA_CONFIG,
+        GURUPI_CONFIG,
+        CARIRI_CONFIG,
+        FORMOSO_DO_ARAGUAIA_CONFIG,
+        SAO_JOSE_DOS_CAMPOS_CONFIG,
+        GUARAI_CONFIG,
+        ARIQUEMES_CONFIG,
+    )
 }
 
 

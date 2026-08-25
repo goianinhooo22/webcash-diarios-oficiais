@@ -118,17 +118,30 @@ def test_source_config_validation_exposes_no_headers_or_credentials() -> None:
 
 def test_every_physical_source_has_a_valid_central_configuration() -> None:
     service = SourceConfigService()
-    for source_id in ("PALMAS_DIARIO", "TOCANTINS_DOE", "ARAGUAINA_DIARIO", "GURUPI_DIARIO"):
+    for source_id in (
+        "PALMAS_DIARIO",
+        "TOCANTINS_DOE",
+        "ARAGUAINA_DIARIO",
+        "GURUPI_DIARIO",
+        "CARIRI_DIARIO",
+        "FORMOSO_DO_ARAGUAIA_DIARIO",
+        "SAO_JOSE_DOS_CAMPOS_DIARIO",
+        "GUARAI_DIARIO",
+        "ARIQUEMES_DIARIO",
+    ):
         assert service.validate(source_id)["valid"] is True
 
 
 def test_diagnostic_identifies_generic_and_exceptional_sources_without_live_network() -> None:
     palmas = diagnose_source("PALMAS_PREF")
     gurupi = diagnose_source("GURUPI_PREF")
+    cariri = diagnose_source("CARIRI_PREF")
     assert palmas["mode"] == "dynamic_generic"
     assert gurupi["mode"] == "dynamic_exceptional"
+    assert cariri["mode"] == "dynamic_platform"
     assert "connection" not in palmas
     assert "connection" not in gurupi
+    assert "connection" not in cariri
 
 
 def test_source_config_can_be_persisted_and_loaded_as_override() -> None:

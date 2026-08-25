@@ -10,6 +10,13 @@ ALLOWED_HOSTS = {
     "araguaina.to.gov.br",
     "api-araguaina.barcodigital.com.br",
     "diariooficial.gurupi.to.gov.br",
+    "dom.cariri.to.gov.br",
+    "diario.formosodoaraguaia.to.gov.br",
+    "diariooficial.s3.us-east-2.amazonaws.com",
+    "diariodomunicipio.sjc.sp.gov.br",
+    "guarai.to.gov.br",
+    "www.diariomunicipal.com.br",
+    "www-storage.voxtecnologia.com.br",
 }
 
 

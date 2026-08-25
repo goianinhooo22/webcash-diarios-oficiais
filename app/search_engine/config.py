@@ -10,6 +10,17 @@ class SourceConfigError(ValueError):
     pass
 
 
+SUPPORTED_BEHAVIORS = {
+    "generic",
+    "araguaina_api",
+    "gurupi_portal",
+    "nucleogov_api",
+    "sjc_portal",
+    "wordpress_diary",
+    "sigpub_portal",
+}
+
+
 @dataclass(frozen=True)
 class SourceConfigDefinition:
     source_id: str
@@ -40,7 +51,7 @@ class SourceConfigDefinition:
         errors: list[str] = []
         if not self.source_id.strip():
             errors.append("source_id is required")
-        if self.behavior not in {"generic", "araguaina_api", "gurupi_portal"}:
+        if self.behavior not in SUPPORTED_BEHAVIORS:
             errors.append("behavior is not supported")
         if self.transport.upper() not in {"GET", "POST"}:
             errors.append("transport must be GET or POST")

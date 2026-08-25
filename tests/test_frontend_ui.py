@@ -73,6 +73,16 @@ def test_beta_environment_enables_every_implemented_scope() -> None:
         "ARAGUAINA_PREV",
         "GURUPI_PREF",
         "GURUPI_PREV",
+        "CARIRI_PREF",
+        "CARIRI_PREV",
+        "SAO_JOSE_DOS_CAMPOS_PREF",
+        "SAO_JOSE_DOS_CAMPOS_PREV",
+        "FORMOSO_DO_ARAGUAIA_PREF",
+        "FORMOSO_DO_ARAGUAIA_PREV",
+        "ARIQUEMES_PREF",
+        "ARIQUEMES_PREV",
+        "GUARAI_PREF",
+        "GUARAI_PREV",
     }
 
     source_line = next(

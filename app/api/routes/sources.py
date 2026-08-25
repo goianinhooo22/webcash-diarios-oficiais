@@ -45,14 +45,18 @@ def diagnose_source(source_id: str, live: bool = False) -> dict[str, object]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     validation = SourceConfigService().validate(str(physical_source_id))
+    behavior = str(validation["config"]["behavior"]) if validation["valid"] else "invalid"
+    if behavior == "generic":
+        mode = "dynamic_generic"
+    elif behavior in {"araguaina_api", "gurupi_portal"}:
+        mode = "dynamic_exceptional"
+    else:
+        mode = "dynamic_platform"
+
     result: dict[str, object] = {
         "source_id": source_id,
         "physical_source_id": physical_source_id,
-        "mode": (
-            "dynamic_generic"
-            if validation["valid"] and validation["config"]["behavior"] == "generic"
-            else "dynamic_exceptional"
-        ),
+        "mode": mode,
         "configuration": validation if validation["valid"] else None,
     }
     if live:

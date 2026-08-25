@@ -14,7 +14,12 @@ def _parse_source_codes(value: str | None) -> list[str]:
         "PALMAS_PREF,PALMAS_PREV,"
         "TOCANTINS_SECAD,TOCANTINS_IGEPREV,"
         "ARAGUAINA_PREF,ARAGUAINA_PREV,"
-        "GURUPI_PREF,GURUPI_PREV"
+        "GURUPI_PREF,GURUPI_PREV,"
+        "CARIRI_PREF,CARIRI_PREV,"
+        "SAO_JOSE_DOS_CAMPOS_PREF,SAO_JOSE_DOS_CAMPOS_PREV,"
+        "FORMOSO_DO_ARAGUAIA_PREF,FORMOSO_DO_ARAGUAIA_PREV,"
+        "ARIQUEMES_PREF,ARIQUEMES_PREV,"
+        "GUARAI_PREF,GUARAI_PREV"
     )
     return [code.strip() for code in raw_value.split(",") if code.strip()]
 

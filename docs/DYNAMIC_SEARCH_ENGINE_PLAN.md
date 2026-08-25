@@ -54,7 +54,7 @@ Adapter excepcional:
 - redirects ou descoberta de arquivo com validação específica;
 - parsing que não pode ser expresso com seletores/mapeamentos simples.
 
-## Entrega incremental
+## Entrega incremental concluída
 
 1. Criar modelo e migração de configuração sem remover colunas ou adapters.
 2. Adicionar `SourceConfigService`, validação e catálogo embutido como fallback
@@ -66,6 +66,9 @@ Adapter excepcional:
    comportamentos excepcionais de API/calendário e Livewire/redirects.
 6. Comparar automaticamente os resultados normalizados com os adapters legados.
 7. Expor validação/diagnóstico por API sem aceitar credenciais na resposta.
+8. Adicionar plataformas reutilizáveis NúcleoGov, SJC, WordPress e SIGPub.
+9. Cadastrar cinco fontes físicas e dez novos escopos lógicos.
+10. Validar descoberta, conteúdo oficial, classificação, cache e interface.
 
 ## Estado após a refatoração
 
@@ -74,6 +77,11 @@ Todas as fontes físicas são resolvidas por `SourceConfigService` e executadas 
 específico para consulta, parsing, normalização ou download. Araguaína e Gurupi
 reutilizam o mesmo ciclo de vida, metadados e diagnóstico do motor, delegando
 somente os protocolos que não podem ser descritos com configuração simples.
+
+Cariri e Formoso compartilham o comportamento NúcleoGov. São José dos Campos,
+Guaraí e Ariquemes usam estratégias de plataforma isoladas, sem duplicar o fluxo
+de pesquisa, normalização, classificação ou persistência. O motor aceita tanto
+texto oficial em HTML quanto PDF e gera evidência com hash nos dois caminhos.
 
 Não fazem parte desta etapa: remoção dos adapters antigos, editor administrativo
 de configurações, armazenamento de segredos em JSON ou alteração do pipeline de

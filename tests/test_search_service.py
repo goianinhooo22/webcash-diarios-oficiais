@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import hashlib
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine
@@ -170,3 +171,64 @@ def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_on
     assert repository.final_search_update["status"] == "COMPLETED"
     assert repository.final_search_update["total_editions"] == 1
     assert repository.final_search_update["total_results"] == 1
+
+
+def test_process_candidate_uses_official_html_and_preserves_evidence_hash() -> None:
+    official_text = "PORTARIA Nº 12. EXONERAR MARIA TESTE do cargo em comissão."
+
+    class HtmlAdapter:
+        def get_source_info(self):
+            return {"id": "GUARAI_DIARIO", "code": "GUARAI_DIARIO", "name": "Diário Oficial de Guaraí"}
+
+        def normalize_metadata(self, raw):
+            return dict(raw)
+
+        def load_candidate_text(self, raw):
+            return official_text
+
+        def download_edition(self, edition_id):
+            raise AssertionError("PDF não deve ser baixado quando o ato oficial já está no HTML")
+
+    class HtmlRepository:
+        def __init__(self):
+            self.results = []
+            self.evidences = []
+
+        def ensure_source(self, source_info):
+            return SimpleNamespace(id=source_info["id"])
+
+        def ensure_edition(self, source_id, metadata):
+            return SimpleNamespace(id=f"{source_id}:{metadata['edition_id']}")
+
+        def ensure_publication(self, **values):
+            assert values["page"] == "HTML"
+            return SimpleNamespace(id="publication-html")
+
+        def save_result(self, **values):
+            self.results.append(values)
+            return SimpleNamespace(id="result-html")
+
+        def save_evidence(self, **values):
+            self.evidences.append(values)
+
+    repository = HtmlRepository()
+    service = SearchService(repository=repository)
+    saved = service._process_candidate(
+        search_id="search-html",
+        person_name="MARIA TESTE",
+        source_code="GUARAI_PREF",
+        adapter=HtmlAdapter(),
+        raw_result={
+            "edition_id": "2361",
+            "edition_number": "2361",
+            "publication_date": datetime(2026, 8, 24),
+            "original_url": "https://guarai.to.gov.br/portal/diario-oficial/",
+            "file_url": "https://guarai.to.gov.br/portal/diario-oficial/edicao-2361/",
+        },
+        edition_cache={},
+    )
+
+    assert saved == 1
+    assert repository.results[0]["category"] == "EXONERATION"
+    assert repository.results[0]["page"] == "HTML"
+    assert repository.evidences[0]["file_hash"] == hashlib.sha256(official_text.encode("utf-8")).hexdigest()

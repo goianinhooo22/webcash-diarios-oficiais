@@ -8,6 +8,7 @@ import requests
 
 from app.adapters.base import BaseDiarioAdapter
 from app.search_engine.config import SourceConfigDefinition
+from app.search_engine.portals import build_portal_strategy
 from app.search_engine.strategies import (
     HtmlStrategy, HttpStrategy, JsonStrategy, PdfStrategy, configured_timeout, render_values,
 )
@@ -27,7 +28,17 @@ class DynamicSearchEngine(BaseDiarioAdapter):
         self._http = http or HttpStrategy()
         self._pdf = pdf or PdfStrategy()
         self._exceptional = exceptional_adapter
-        if config.behavior != "generic" and exceptional_adapter is None:
+        self._portal = build_portal_strategy(config, self._http)
+        self.remote_search_authoritative = bool(
+            getattr(self._portal, "remote_search_authoritative", False)
+        )
+        self.stop_after_first_success = bool(
+            getattr(self._portal, "stop_after_first_success", False)
+        )
+        self.supports_query_variants = bool(
+            getattr(self._portal, "supports_query_variants", True)
+        )
+        if config.behavior != "generic" and exceptional_adapter is None and self._portal is None:
             raise ValueError(f"Behavior {config.behavior} requires an exceptional adapter")
 
     def get_source_info(self) -> dict[str, object]:
@@ -51,11 +62,15 @@ class DynamicSearchEngine(BaseDiarioAdapter):
     def search_remote(self, query: str, start_date: str, end_date: str, html_text: str | None = None) -> list[dict[str, object]]:
         if self._exceptional is not None:
             return self._exceptional.search_remote(query, start_date, end_date, html_text=html_text)
+        if self._portal is not None:
+            return self._portal.search_remote(query, start_date, end_date)
         return self._query({"query": query, "start_date": start_date, "end_date": end_date}, listing=False, raw=html_text)
 
     def list_editions(self, start_date: str, end_date: str, html_text: str | None = None) -> list[dict[str, object]]:
         if self._exceptional is not None:
             return self._exceptional.list_editions(start_date, end_date, html_text=html_text)
+        if self._portal is not None:
+            return self._portal.list_editions(start_date, end_date)
         return self._query({"query": "", "start_date": start_date, "end_date": end_date}, listing=True, raw=html_text)
 
     def _query(self, context: dict[str, object], *, listing: bool, raw: str | None) -> list[dict[str, object]]:
@@ -131,13 +146,13 @@ class DynamicSearchEngine(BaseDiarioAdapter):
     def get_edition_metadata(self, edition_id: str) -> dict[str, object]:
         if self._exceptional is not None:
             return self._exceptional.get_edition_metadata(edition_id)
-        return {"id": edition_id, "download_url": self.config.build_download_url(edition_id)}
+        return {"id": edition_id, "download_url": self._resolve_download_url(edition_id)}
 
     def download_edition(self, edition_id: str) -> bytes:
         if self._exceptional is not None:
             return self._exceptional.download_edition(edition_id)
         return self._pdf.download(
-            self.config.build_download_url(edition_id),
+            self._resolve_download_url(edition_id),
             headers=dict(self.config.request.get("headers", {})),
             timeout=max(30, configured_timeout(self.config.request)),
         )
@@ -145,7 +160,19 @@ class DynamicSearchEngine(BaseDiarioAdapter):
     def extract_publication_urls(self, edition_id: str) -> list[str]:
         if self._exceptional is not None:
             return self._exceptional.extract_publication_urls(edition_id)
-        return [self.config.build_download_url(edition_id)]
+        return [self._resolve_download_url(edition_id)]
+
+    def load_candidate_text(self, raw: dict[str, object]) -> str | None:
+        if self._exceptional is not None:
+            return self._exceptional.load_candidate_text(raw)
+        if self._portal is not None:
+            return self._portal.load_candidate_text(raw)
+        return None
+
+    def _resolve_download_url(self, edition_id: str) -> str:
+        if self._portal is not None:
+            return self._portal.resolve_download_url(edition_id)
+        return self.config.build_download_url(edition_id)
 
     def validate_connection(self) -> bool:
         return self.get_health()["status"] == "OK"

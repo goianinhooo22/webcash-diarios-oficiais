@@ -115,6 +115,76 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         physical_source_id="GURUPI_DIARIO",
         relevant_categories=PREVIDENCIARY_CATEGORIES,
     ),
+    "CARIRI_PREF": SearchScope(
+        code="CARIRI_PREF",
+        name="Prefeitura de Cariri do Tocantins",
+        entity_type="PREF",
+        physical_source_id="CARIRI_DIARIO",
+        relevant_categories=FUNCTIONAL_CATEGORIES,
+    ),
+    "CARIRI_PREV": SearchScope(
+        code="CARIRI_PREV",
+        name="RPPS do Município de Cariri do Tocantins",
+        entity_type="PREV",
+        physical_source_id="CARIRI_DIARIO",
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
+    "SAO_JOSE_DOS_CAMPOS_PREF": SearchScope(
+        code="SAO_JOSE_DOS_CAMPOS_PREF",
+        name="Prefeitura de São José dos Campos",
+        entity_type="PREF",
+        physical_source_id="SAO_JOSE_DOS_CAMPOS_DIARIO",
+        relevant_categories=FUNCTIONAL_CATEGORIES,
+    ),
+    "SAO_JOSE_DOS_CAMPOS_PREV": SearchScope(
+        code="SAO_JOSE_DOS_CAMPOS_PREV",
+        name="IPSM - Instituto de Previdência do Servidor Municipal de São José dos Campos",
+        entity_type="PREV",
+        physical_source_id="SAO_JOSE_DOS_CAMPOS_DIARIO",
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
+    "FORMOSO_DO_ARAGUAIA_PREF": SearchScope(
+        code="FORMOSO_DO_ARAGUAIA_PREF",
+        name="Prefeitura de Formoso do Araguaia",
+        entity_type="PREF",
+        physical_source_id="FORMOSO_DO_ARAGUAIA_DIARIO",
+        relevant_categories=FUNCTIONAL_CATEGORIES,
+    ),
+    "FORMOSO_DO_ARAGUAIA_PREV": SearchScope(
+        code="FORMOSO_DO_ARAGUAIA_PREV",
+        name="FORMOSO PREV - Instituto de Previdência Social",
+        entity_type="PREV",
+        physical_source_id="FORMOSO_DO_ARAGUAIA_DIARIO",
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
+    "ARIQUEMES_PREF": SearchScope(
+        code="ARIQUEMES_PREF",
+        name="Prefeitura Municipal de Ariquemes",
+        entity_type="PREF",
+        physical_source_id="ARIQUEMES_DIARIO",
+        relevant_categories=FUNCTIONAL_CATEGORIES,
+    ),
+    "ARIQUEMES_PREV": SearchScope(
+        code="ARIQUEMES_PREV",
+        name="IPEMA - Instituto de Previdência do Município de Ariquemes",
+        entity_type="PREV",
+        physical_source_id="ARIQUEMES_DIARIO",
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
+    "GUARAI_PREF": SearchScope(
+        code="GUARAI_PREF",
+        name="Prefeitura Municipal de Guaraí",
+        entity_type="PREF",
+        physical_source_id="GUARAI_DIARIO",
+        relevant_categories=FUNCTIONAL_CATEGORIES,
+    ),
+    "GUARAI_PREV": SearchScope(
+        code="GUARAI_PREV",
+        name="Guaraí-PREV - Fundo Municipal de Previdência Social",
+        entity_type="PREV",
+        physical_source_id="GUARAI_DIARIO",
+        relevant_categories=PREVIDENCIARY_CATEGORIES,
+    ),
 }
 
 PHYSICAL_LEGACY_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
@@ -127,7 +197,7 @@ PHYSICAL_LEGACY_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
 # Kept for callers that import the old registry constant. Runtime resolution
 # below always returns DynamicSearchEngine.
 SOURCE_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
-    code: PHYSICAL_LEGACY_ADAPTERS[scope.physical_source_id]
+    code: PHYSICAL_LEGACY_ADAPTERS.get(scope.physical_source_id, DynamicSearchEngine)
     for code, scope in SEARCH_SCOPES.items()
 }
 
@@ -159,7 +229,7 @@ def get_adapter(source_code: str) -> BaseDiarioAdapter:
     scope = get_scope(source_code)
     config = SourceConfigService().get(scope.physical_source_id)
     exceptional_adapter: BaseDiarioAdapter | None = None
-    if config.behavior != "generic":
+    if config.behavior != "generic" and scope.physical_source_id in PHYSICAL_LEGACY_ADAPTERS:
         exceptional_adapter = PHYSICAL_LEGACY_ADAPTERS[scope.physical_source_id]()
     return DynamicSearchEngine(config, exceptional_adapter=exceptional_adapter)
 

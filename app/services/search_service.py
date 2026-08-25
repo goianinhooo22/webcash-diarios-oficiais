@@ -349,6 +349,12 @@ class SearchService:
         raw_result: dict[str, object],
         edition_cache: dict[str, tuple[list[dict[str, object]], str]],
     ) -> int:
+        content_text = str(raw_result.get("content_text") or "").strip()
+        if not content_text:
+            loader = getattr(adapter, "load_candidate_text", None)
+            if callable(loader):
+                content_text = str(loader(raw_result) or "").strip()
+
         metadata = adapter.normalize_metadata(raw_result)
         external_edition_id = metadata.get("edition_id")
         if not external_edition_id:
@@ -360,11 +366,17 @@ class SearchService:
 
         cache_key = edition.id
         if cache_key not in edition_cache:
-            pdf_bytes = adapter.download_edition(str(external_edition_id))
-            pages = self._pdf_parser.extract_pages(pdf_bytes)
+            if content_text:
+                content_bytes = content_text.encode("utf-8")
+                pages = [{"page": "HTML", "text": content_text}]
+                file_hash = hashlib.sha256(content_bytes).hexdigest()
+            else:
+                pdf_bytes = adapter.download_edition(str(external_edition_id))
+                pages = self._pdf_parser.extract_pages(pdf_bytes)
+                file_hash = hashlib.sha256(pdf_bytes).hexdigest()
             if not any(str(page.get("text") or "").strip() for page in pages):
                 raise ValueError("OCR_REQUIRED")
-            edition_cache[cache_key] = (pages, hashlib.sha256(pdf_bytes).hexdigest())
+            edition_cache[cache_key] = (pages, file_hash)
 
         pages, file_hash = edition_cache[cache_key]
         saved_count = 0

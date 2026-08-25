@@ -22,6 +22,11 @@ Para encerrar, pressione `Ctrl+C` na janela do inicializador ou feche essa janel
 - Estado do Tocantins — SECAD e IGEPREV
 - Araguaína — Prefeitura e Previdência
 - Gurupi — Prefeitura e GURUPIPREV
+- Cariri — Prefeitura e Previdência
+- São José dos Campos — Prefeitura e Previdência
+- Formoso do Araguaia — Prefeitura e Previdência
+- Ariquemes — Prefeitura e Previdência
+- Guaraí — Prefeitura e Previdência
 
 ## Observações da Beta
 

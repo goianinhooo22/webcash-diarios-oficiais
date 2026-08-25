@@ -65,7 +65,7 @@ def test_outside_authorized_coverage_is_rejected() -> None:
         )
 
 
-def test_catalog_distinguishes_enabled_implemented_disabled_and_planned() -> None:
+def test_catalog_distinguishes_enabled_and_implemented_disabled() -> None:
     catalog = get_coverage_catalog(
         enabled_codes=["PALMAS_PREF", "PALMAS_PREV"]
     )
@@ -79,7 +79,11 @@ def test_catalog_distinguishes_enabled_implemented_disabled_and_planned() -> Non
     assert by_code["ARAGUAINA_PREV"]["implementation_status"] == "IMPLEMENTED_DISABLED"
     assert by_code["GURUPI_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
     assert by_code["GURUPI_PREV"]["implementation_status"] == "IMPLEMENTED_DISABLED"
-    assert by_code["CARIRI_PREF"]["implementation_status"] == "PLANNED"
+    assert by_code["CARIRI_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
+    assert by_code["SAO_JOSE_DOS_CAMPOS_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
+    assert by_code["FORMOSO_DO_ARAGUAIA_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
+    assert by_code["ARIQUEMES_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
+    assert by_code["GUARAI_PREF"]["implementation_status"] == "IMPLEMENTED_DISABLED"
 
 
 def test_coverage_summary_never_claims_unsearched_scopes_were_negative() -> None:
@@ -104,7 +108,8 @@ def test_coverage_summary_never_claims_unsearched_scopes_were_negative() -> None
     assert "GURUPI_PREF" in summary["implemented_but_disabled"]
     assert "GURUPI_PREV" in summary["implemented_but_disabled"]
     assert "GURUPI_PREV" not in summary["not_implemented_yet"]
-    assert "CARIRI_PREF" in summary["not_implemented_yet"]
+    assert "CARIRI_PREF" in summary["implemented_but_disabled"]
+    assert summary["not_implemented_yet"] == []
     assert "ARAGUAINA_PREF" not in summary["not_implemented_yet"]
     assert "TOCANTINS_SECAD" not in summary["not_implemented_yet"]
     assert "TOCANTINS_IGEPREV" not in summary["not_implemented_yet"]

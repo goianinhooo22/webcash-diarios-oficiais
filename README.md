@@ -16,14 +16,22 @@ Esta versão introduz o Motor Central de Consultas configurável e mantém compa
 
 ## Fontes disponíveis
 
-Atualmente estão disponíveis oito escopos lógicos sobre quatro Diários Oficiais:
+Atualmente estão disponíveis dezoito escopos lógicos sobre nove Diários Oficiais:
 
 - `PALMAS_PREF` e `PALMAS_PREV`;
 - `TOCANTINS_SECAD` e `TOCANTINS_IGEPREV`;
 - `ARAGUAINA_PREF` e `ARAGUAINA_PREV`;
-- `GURUPI_PREF` e `GURUPI_PREV`.
+- `GURUPI_PREF` e `GURUPI_PREV`;
+- `CARIRI_PREF` e `CARIRI_PREV`;
+- `SAO_JOSE_DOS_CAMPOS_PREF` e `SAO_JOSE_DOS_CAMPOS_PREV`;
+- `FORMOSO_DO_ARAGUAIA_PREF` e `FORMOSO_DO_ARAGUAIA_PREV`;
+- `ARIQUEMES_PREF` e `ARIQUEMES_PREV`;
+- `GUARAI_PREF` e `GUARAI_PREV`.
 
-O Motor Central consulta cada fonte, normaliza as edições e reaproveita o fluxo existente de cache, download de PDF, confirmação do nome, classificação e evidências.
+O Motor Central consulta cada fonte, normaliza edições e atos e reaproveita o fluxo
+existente de cache, confirmação do nome, classificação, hashes e evidências. Quando
+Prefeitura e Previdência compartilham o mesmo Diário, a descoberta e o processamento
+da edição acontecem uma única vez e o resultado é filtrado para o escopo correto.
 
 ## Executar localmente no Windows
 
@@ -116,18 +124,18 @@ LOCAL_SMOKE_TEST: PASS
 pytest -m "not integration" -q
 ```
 
-### 8. Testar a conexão com Palmas
+### 8. Validar as novas fontes em portais reais (opcional)
 
-Esse teste acessa o portal real:
+Esse teste acessa os cinco portais oficiais e não altera o banco local:
 
 ```powershell
-python scripts/test_source.py
+python scripts/validate_new_sources.py
 ```
 
 ### 9. Subir a API
 
 ```powershell
-uvicorn app.main:app --reload
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Health check:
@@ -203,10 +211,10 @@ A integração com IA continua opcional e está desativada nesta fase. O MVP dev
 
 Antes de adicionar outro município ou órgão:
 
-1. executar os testes locais;
-2. validar Palmas manualmente;
-3. corrigir qualquer falha de runtime encontrada;
-4. validar um caso com resultado real e um caso sem resultado;
-5. só então avançar para autenticação ADMIN/ANALYST e novos adapters.
+1. cadastrar as diferenças simples em `SourceConfigService`;
+2. reutilizar um comportamento de portal já suportado quando couber;
+3. criar código excepcional somente quando o protocolo exigir estado ou token;
+4. executar os testes locais e a validação ao vivo;
+5. validar um caso com resultado real e um caso sem resultado.
 
 Mais detalhes em `docs/SOURCE_AUDIT.md` e `docs/ARCHITECTURE.md`.

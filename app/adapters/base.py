@@ -58,3 +58,12 @@ class BaseDiarioAdapter(ABC):
             "response_time": None,
             "structure_valid": True,
         }
+
+    def load_candidate_text(self, raw: dict[str, object]) -> str | None:
+        """Return official HTML text when a source does not require a PDF.
+
+        PDF-based adapters keep the existing behavior. Configured portals may
+        override this hook so the common search pipeline can hash and classify
+        an official publication page directly.
+        """
+        return None

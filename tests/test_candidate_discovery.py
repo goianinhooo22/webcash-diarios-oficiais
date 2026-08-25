@@ -73,3 +73,21 @@ def test_large_window_does_not_trigger_synchronous_full_pdf_scan():
 
     assert results == []
     assert adapter.list_calls == []
+
+
+def test_authoritative_portal_stops_after_first_success_and_skips_date_fallback():
+    edition = {"edition_id": "123"}
+    adapter = FakeAdapter(search_results_by_query={"ANICE DE SOUZA MOURA": [edition]})
+    adapter.remote_search_authoritative = True
+    adapter.stop_after_first_success = True
+
+    results = discover_candidates(
+        adapter,
+        "ANICE DE SOUZA MOURA",
+        datetime(2026, 2, 12),
+        datetime(2026, 2, 13),
+    )
+
+    assert results == [edition]
+    assert len(adapter.search_calls) == 1
+    assert adapter.list_calls == []
