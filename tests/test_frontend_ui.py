@@ -23,11 +23,11 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="resultsSection"' in content
     assert "/api/sources/coverage" in content
     assert "/api/searches" in content
-    assert "WebCash 0.4.0" in content
+    assert "WebCash 0.4.0 Beta" in content
 
 
 def test_application_is_identified_as_version_040() -> None:
-    assert app.version == "0.4.0"
+    assert app.version == "0.4.0-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:
@@ -42,6 +42,11 @@ def test_windows_starter_prepares_dependencies_database_and_local_server() -> No
     powershell_content = powershell_file.read_text(encoding="utf-8")
 
     assert "start_webcash.ps1" in batch_content
+    assert "WindowsPowerShell\\v1.0\\powershell.exe" in batch_content
+    assert "WEBCASH_LAUNCHER_SELF_TEST" in batch_content
+    assert "pushd" in batch_content
+    assert "popd" in batch_content
+    assert "LauncherSelfTest" in powershell_content
     assert '"-m", "venv"' in powershell_content
     assert "pip install" in powershell_content
     assert "Copy-Item" in powershell_content

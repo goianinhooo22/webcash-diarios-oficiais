@@ -2,7 +2,7 @@
 
 Sistema Python/FastAPI para pesquisar servidores em Diários Oficiais, preservar evidências e classificar atos administrativos relevantes.
 
-Versão atual: **0.4.0**. O aplicativo é executado localmente e não exige login ou senha.
+Versão atual: **0.4.0 Beta**. O aplicativo é executado localmente e não exige login ou senha.
 
 Esta versão introduz o Motor Central de Consultas configurável e mantém compatibilidade com os adapters existentes.
 

@@ -1,4 +1,13 @@
+param(
+    [switch]$LauncherSelfTest
+)
+
 $ErrorActionPreference = "Stop"
+
+if ($LauncherSelfTest) {
+    Write-Output "WEBCASH_LAUNCHER_SELF_TEST_OK"
+    exit 0
+}
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $venvDirectory = Join-Path $projectRoot ".venv"
@@ -66,7 +75,7 @@ function Invoke-SystemPython {
 }
 
 Write-Host "==================================================" -ForegroundColor DarkCyan
-Write-Host "         WebCash 0.1 Beta Test" -ForegroundColor White
+Write-Host "         WebCash 0.4.0 Beta" -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor DarkCyan
 
 try {

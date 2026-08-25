@@ -1,0 +1,3 @@
+# Batch files are distributed directly in GitHub source archives. Keep CRLF in
+# the repository blob because cmd.exe can corrupt LF-only batch commands.
+*.bat binary
