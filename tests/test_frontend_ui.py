@@ -27,11 +27,11 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/api/searches" in content
     assert "pollSearch" in content
     assert "Já existe uma pesquisa em andamento" in content
-    assert "WebCash 0.4.0 Beta" in content
+    assert "WebCash 0.4.1 Beta" in content
 
 
-def test_application_is_identified_as_version_040() -> None:
-    assert app.version == "0.4.0-beta"
+def test_application_is_identified_as_version_041() -> None:
+    assert app.version == "0.4.1-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:

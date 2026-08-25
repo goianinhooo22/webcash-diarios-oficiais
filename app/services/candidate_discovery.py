@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from app.core.exceptions import SourceRangeTooLargeError
+
 
 _NAME_PARTICLES = {"DE", "DA", "DO", "DAS", "DOS", "E"}
 DEFAULT_LOCAL_FALLBACK_MAX_DAYS = 31
@@ -59,6 +61,13 @@ def discover_candidates(
     """
     start_text = start_date.strftime("%d/%m/%Y")
     end_text = end_date.strftime("%d/%m/%Y")
+    inclusive_days = (end_date.date() - start_date.date()).days + 1
+    max_remote_range_days = getattr(adapter, "max_remote_range_days", None)
+    if max_remote_range_days is not None and inclusive_days > int(max_remote_range_days):
+        raise SourceRangeTooLargeError(
+            f"O período de {inclusive_days} dias excede o limite síncrono de "
+            f"{int(max_remote_range_days)} dias desta fonte"
+        )
 
     discovered: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -67,19 +76,43 @@ def discover_candidates(
     if not getattr(adapter, "supports_query_variants", True):
         queries = queries[:1]
 
+    last_error: Exception | None = None
     for query in queries:
-        remote_results = adapter.search_remote(query, start_text, end_text)
+        try:
+            remote_results = adapter.search_remote(query, start_text, end_text)
+        except Exception as exc:
+            last_error = exc
+            if discovered:
+                break
+            continue
         _append_unique(discovered, seen, remote_results)
         if remote_results and getattr(adapter, "stop_after_first_success", False):
             break
 
-    if discovered or getattr(adapter, "remote_search_authoritative", False):
+    if discovered:
         return discovered
 
-    inclusive_days = (end_date.date() - start_date.date()).days + 1
+    if getattr(adapter, "remote_search_authoritative", False):
+        if last_error is not None:
+            raise last_error
+        return []
+
     if inclusive_days <= local_fallback_max_days:
         dated_editions = adapter.list_editions(start_text, end_text)
         _append_unique(discovered, seen, dated_editions)
+
+    if not discovered and last_error is not None:
+        raise last_error
+
+    if (
+        not discovered
+        and inclusive_days > local_fallback_max_days
+        and getattr(adapter, "local_fallback_only", False)
+    ):
+        raise SourceRangeTooLargeError(
+            f"A fonte exige varredura local e o período de {inclusive_days} dias excede "
+            f"o limite síncrono de {local_fallback_max_days} dias"
+        )
 
     return discovered
 

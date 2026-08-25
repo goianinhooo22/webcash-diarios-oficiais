@@ -11,7 +11,7 @@ from app.adapters.registry import (
     get_physical_source_id,
     get_scope_info,
 )
-from app.core.exceptions import SourceStructureChangedError
+from app.core.exceptions import SourceRangeTooLargeError, SourceStructureChangedError
 from app.database.repositories.search_repository import SearchRepository
 from app.parsers.pdf_parser import PDFParser
 from app.services.candidate_discovery import discover_candidates
@@ -240,7 +240,10 @@ class SearchService:
 
         # Cache válido apenas durante esta pesquisa. A chave física impede que PREF e
         # PREV consultem/baixem/processem o mesmo Diário duas vezes.
-        discovery_cache: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
+        discovery_cache: dict[
+            tuple[str, str, str, str], tuple[list[dict[str, object]], str | None]
+        ] = {}
+        discovery_error_cache: dict[tuple[str, str, str, str], Exception] = {}
         edition_cache: dict[str, tuple[list[dict[str, object]], str]] = {}
 
         self._repository.update_search(search.id, status="RUNNING", progress_percentage=0)
@@ -265,10 +268,31 @@ class SearchService:
                     end_date.date().isoformat(),
                 )
                 try:
+                    if discovery_key in discovery_error_cache:
+                        raise discovery_error_cache[discovery_key]
                     if discovery_key not in discovery_cache:
-                        discovery_cache[discovery_key] = discover_candidates(adapter, name, start_date, end_date)
-                    raw_results = discovery_cache[discovery_key]
+                        try:
+                            discovered = discover_candidates(adapter, name, start_date, end_date)
+                            warning_loader = getattr(adapter, "get_discovery_warning", None)
+                            warning = (
+                                str(warning_loader() or "").strip() or None
+                                if callable(warning_loader)
+                                else None
+                            )
+                            discovery_cache[discovery_key] = (discovered, warning)
+                        except Exception as exc:
+                            discovery_error_cache[discovery_key] = exc
+                            raise
+                    raw_results, discovery_warning = discovery_cache[discovery_key]
                     task_had_success = True
+                    if discovery_warning:
+                        task_had_failure = True
+                        last_error_type = "INCOMPLETE_RANGE"
+                        last_error_message = discovery_warning
+
+                    preloader = getattr(adapter, "preload_candidate_texts", None)
+                    if callable(preloader):
+                        preloader(raw_results)
 
                     for raw_result in raw_results:
                         external_id = str(raw_result.get("edition_id") or "")
@@ -368,7 +392,12 @@ class SearchService:
         if cache_key not in edition_cache:
             if content_text:
                 content_bytes = content_text.encode("utf-8")
-                pages = [{"page": "HTML", "text": content_text}]
+                pages = [
+                    {
+                        "page": str(raw_result.get("content_page") or "HTML"),
+                        "text": content_text,
+                    }
+                ]
                 file_hash = hashlib.sha256(content_bytes).hexdigest()
             else:
                 pdf_bytes = adapter.download_edition(str(external_edition_id))
@@ -458,6 +487,8 @@ class SearchService:
 
     @staticmethod
     def _classify_error(exc: Exception) -> str:
+        if isinstance(exc, SourceRangeTooLargeError):
+            return "INCOMPLETE_RANGE"
         if isinstance(exc, SourceStructureChangedError):
             return "SOURCE_STRUCTURE_CHANGED"
         if isinstance(exc, requests.Timeout):

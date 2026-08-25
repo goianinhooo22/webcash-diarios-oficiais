@@ -4,11 +4,29 @@ Aplicativo local em Python e FastAPI para pesquisar nomes em Diários Oficiais,
 identificar atos administrativos relevantes e preservar a evidência oficial de
 cada resultado.
 
-Versão atual: **0.4.0 Beta**. Não exige login, senha ou serviço de IA para
+Versão atual: **0.4.1 Beta**. Não exige login, senha ou serviço de IA para
 funcionar. A interface, o processamento e o banco SQLite permanecem na máquina
 do usuário.
 
-## O que mudou na versão 0.4.0 Beta
+## O que mudou na versão 0.4.1 Beta
+
+- consulta exata interrompe variações de nome redundantes após encontrar candidatos;
+- falhas de descoberta também são compartilhadas entre Prefeitura e Previdência;
+- Cariri e Formoso processam o texto oficial retornado pela API NúcleoGov, sem
+  baixar o Diário inteiro para cada ato;
+- São José dos Campos reaproveita o conteúdo e a página retornados pela busca e
+  só baixa PDF quando o índice não contém o nome completo;
+- Ariquemes divide períodos longos em blocos aceitos pelo SIGPub, reutiliza o
+  token da sessão e carrega os atos com concorrência limitada;
+- Guaraí filtra o texto oficial antes do fallback para PDF e sinaliza cobertura
+  histórica parcial quando documentos antigos exigem indexação em lote;
+- Gurupi deixou de transferir o mesmo PDF durante a resolução e o download;
+- períodos maiores que a capacidade síncrona de Araguaína e Gurupi retornam
+  `INCOMPLETE_RANGE`, sem travar ou apresentar falso sucesso;
+- erros em variações posteriores não descartam candidatos já encontrados;
+- página do ato fornecida pela API é preservada na evidência e no relatório.
+
+A versão mantém e aperfeiçoa a arquitetura introduzida na 0.4.0 Beta:
 
 - Motor Central de Consultas com fluxo único para todas as fontes;
 - configurações de fonte carregadas e validadas pelo `SourceConfigService`;
@@ -168,6 +186,12 @@ como `COMPLETED` com zero ocorrências. Timeout, indisponibilidade, mudança na
 estrutura do portal ou PDF sem texto são registrados separadamente e podem
 produzir `PARTIAL` ou `FAILED`.
 
+`INCOMPLETE_RANGE` indica que o período solicitado ultrapassa a cobertura que o
+portal consegue oferecer com segurança em uma pesquisa síncrona. O sistema não
+converte esse caso em zero resultados. Em Guaraí, atos com texto oficial ainda
+são processados e a fonte termina como `PARTIAL`; em Araguaína e Gurupi, o
+intervalo excessivo termina como `FAILED` antes de iniciar uma varredura inviável.
+
 Diagnóstico disponível pela API:
 
 ```text
@@ -258,15 +282,20 @@ Validação ao vivo dos dez novos escopos, sem alterar o banco local:
 python scripts/validate_new_sources.py
 ```
 
-Validação realizada para a release:
+Validação realizada para a release 0.4.1 Beta:
 
-- 143 testes automatizados aprovados;
+- 153 testes automatizados aprovados;
 - 1 teste de integração opcional ignorado na suíte padrão;
-- dez escopos lógicos concluídos em cinco portais oficiais;
-- exoneração real confirmada em Cariri;
-- pensão real confirmada em São José dos Campos;
-- exoneração real confirmada em Formoso do Araguaia;
-- edições reais localizadas e processadas em Ariquemes e Guaraí;
+- os dezoito escopos lógicos exercitados em nove fontes físicas, usando períodos
+  focados e históricos;
+- Palmas e Tocantins históricos concluídos com uma única consulta textual por fonte;
+- Cariri histórico concluído em cerca de 1,5 s, com 1 requisição e nenhum PDF;
+- Formoso histórico concluído em cerca de 2,1 s, com 1 requisição e nenhum PDF;
+- São José histórico reduzido de 7 para 3 requisições;
+- Ariquemes histórico reduzido de cerca de 103 s para 59 s, cobrindo 968 dias;
+- Guaraí histórico concluído em cerca de 18 s com aviso de cobertura parcial;
+- Araguaína e Gurupi históricos recusados imediatamente como `INCOMPLETE_RANGE`,
+  em vez de timeout ou falso zero;
 - pesquisa real pela interface acompanhada de 0% a 100%;
 - inicializador Windows validado diretamente a partir do ZIP da release.
 
@@ -327,5 +356,6 @@ Mais detalhes:
 - `docs/ARCHITECTURE.md`;
 - `docs/DYNAMIC_SEARCH_ENGINE_PLAN.md`;
 - `docs/SOURCE_AUDIT.md`;
+- `docs/releases/v0.4.1-beta.md`;
 - `docs/releases/v0.4.0-beta.md`;
 - `GUIA_RAPIDO.md`.

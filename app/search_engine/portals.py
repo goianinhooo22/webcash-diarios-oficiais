@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from html import unescape
 from typing import Any
@@ -60,6 +61,7 @@ class ConfiguredPortalStrategy:
         self.config = config
         self.http = http
         self._download_urls: dict[str, str] = {}
+        self._discovery_warning: str | None = None
 
     def search_remote(self, query: str, start_date: str, end_date: str) -> list[dict[str, object]]:
         raise NotImplementedError
@@ -76,6 +78,9 @@ class ConfiguredPortalStrategy:
         if cached:
             return cached
         return self.config.build_download_url(edition_id)
+
+    def get_discovery_warning(self) -> str | None:
+        return self._discovery_warning
 
     def remember(self, item: dict[str, object]) -> dict[str, object]:
         edition_id = str(item.get("edition_id") or "").strip()
@@ -95,8 +100,7 @@ class NucleoGovPortalStrategy(ConfiguredPortalStrategy):
         per_page = int(self.config.request.get("per_page", 100))
         max_pages = int(self.config.request.get("max_pages", 20))
         page = 1
-        results: list[dict[str, object]] = []
-        seen: set[str] = set()
+        results_by_edition: dict[str, dict[str, object]] = {}
 
         while page <= max_pages:
             response = self.http.execute(
@@ -122,14 +126,26 @@ class NucleoGovPortalStrategy(ConfiguredPortalStrategy):
                     continue
                 publication_date = _parse_date(str(candidate["publication_date"])).date()
                 edition_id = str(candidate["edition_id"])
-                if start <= publication_date <= end and edition_id not in seen:
-                    seen.add(edition_id)
-                    results.append(self.remember(candidate))
+                if not start <= publication_date <= end:
+                    continue
+                matter_text = self._matter_text(raw)
+                existing = results_by_edition.get(edition_id)
+                if existing is None:
+                    if matter_text:
+                        candidate["content_text"] = matter_text
+                        candidate["content_page"] = "ATO"
+                    results_by_edition[edition_id] = self.remember(candidate)
+                elif matter_text:
+                    previous = str(existing.get("content_text") or "")
+                    if matter_text not in previous:
+                        existing["content_text"] = "\n\n".join(
+                            part for part in (previous, matter_text) if part
+                        )
             last_page = int(payload.get("last_page") or 1)
             if page >= last_page:
                 break
             page += 1
-        return results
+        return list(results_by_edition.values())
 
     def list_editions(self, start_date: str, end_date: str) -> list[dict[str, object]]:
         start = _parse_date(start_date)
@@ -204,6 +220,17 @@ class NucleoGovPortalStrategy(ConfiguredPortalStrategy):
             "file_url": file_url,
         }
 
+    @staticmethod
+    def _matter_text(raw: dict[str, object]) -> str:
+        return "\n".join(
+            part
+            for part in (
+                _strip_html(str(raw.get("titulo") or "")),
+                _strip_html(str(raw.get("texto") or "")),
+            )
+            if part
+        )
+
 
 class SjcPortalStrategy(ConfiguredPortalStrategy):
     def search_remote(self, query: str, start_date: str, end_date: str) -> list[dict[str, object]]:
@@ -238,13 +265,31 @@ class SjcPortalStrategy(ConfiguredPortalStrategy):
                 raw_total = raw_total.get("value", 0)
             total_pages = max(1, math.ceil(int(raw_total or 0) / page_size))
             for item in items:
-                candidate = self._candidate(item)
+                candidate = self._candidate(item, query=query)
                 if candidate is None:
                     continue
                 edition_id = str(candidate["edition_id"])
                 if edition_id not in seen:
                     seen.add(edition_id)
                     results.append(self.remember(candidate))
+                    continue
+                if candidate.get("content_text"):
+                    existing = next(
+                        item for item in results if str(item.get("edition_id")) == edition_id
+                    )
+                    previous = str(existing.get("content_text") or "")
+                    content = str(candidate["content_text"])
+                    if content not in previous:
+                        existing["content_text"] = "\n\n".join(
+                            part for part in (previous, content) if part
+                        )
+                        previous_page = str(existing.get("content_page") or "")
+                        content_page = str(candidate.get("content_page") or "")
+                        existing["content_page"] = ", ".join(
+                            dict.fromkeys(
+                                page for page in (previous_page, content_page) if page
+                            )
+                        )
             page += 1
         return results
 
@@ -282,7 +327,7 @@ class SjcPortalStrategy(ConfiguredPortalStrategy):
             current += timedelta(days=1)
         return results
 
-    def _candidate(self, raw: object) -> dict[str, object] | None:
+    def _candidate(self, raw: object, *, query: str = "") -> dict[str, object] | None:
         if not isinstance(raw, dict):
             return None
         source = raw.get("_source")
@@ -294,7 +339,7 @@ class SjcPortalStrategy(ConfiguredPortalStrategy):
             return None
         label = str(raw.get("suplemento") or "")
         number = re.search(r"(\d[\d.]*)", label)
-        return {
+        candidate: dict[str, object] = {
             "edition_id": edition_id,
             "edition_number": number.group(1).replace(".", "") if number else edition_id,
             "publication_date": publication_date,
@@ -304,6 +349,11 @@ class SjcPortalStrategy(ConfiguredPortalStrategy):
             ),
             "file_url": self.config.build_download_url(edition_id),
         }
+        content = _strip_html(str(source.get("conteudo") or ""))
+        if content and query and normalize_name(query) in normalize_name(content):
+            candidate["content_text"] = content
+            candidate["content_page"] = str(source.get("pagina") or "ATO")
+        return candidate
 
     def _calendar_candidate(self, raw: object) -> dict[str, object] | None:
         if not isinstance(raw, dict):
@@ -352,11 +402,16 @@ class WordPressDiaryPortalStrategy(ConfiguredPortalStrategy):
         return self._download_urls[str(edition_id)]
 
     def _posts(self, *, query: str, start_date: str, end_date: str) -> list[dict[str, object]]:
+        self._discovery_warning = None
         endpoint = self.config.endpoint()
         per_page = int(self.config.request.get("per_page", 100))
         max_pages = int(self.config.request.get("max_pages", 20))
-        start = _parse_date(start_date).strftime("%Y-%m-%dT00:00:00")
-        end = _parse_date(end_date).strftime("%Y-%m-%dT23:59:59")
+        start_date_value = _parse_date(start_date)
+        end_date_value = _parse_date(end_date)
+        inclusive_days = (end_date_value.date() - start_date_value.date()).days + 1
+        start = start_date_value.strftime("%Y-%m-%dT00:00:00")
+        end = end_date_value.strftime("%Y-%m-%dT23:59:59")
+        max_pdf_fallback_days = int(self.config.request.get("max_pdf_fallback_days", 31))
         page = 1
         results: list[dict[str, object]] = []
         while page <= max_pages:
@@ -386,9 +441,20 @@ class WordPressDiaryPortalStrategy(ConfiguredPortalStrategy):
                     if query.strip() and normalize_name(query) not in normalize_name(
                         str(candidate.get("content_text") or "")
                     ):
+                        if inclusive_days > max_pdf_fallback_days:
+                            self._discovery_warning = (
+                                "Busca histórica de Guaraí cobriu os atos com texto oficial "
+                                "indexável; PDFs sem texto HTML exigem indexação em lote."
+                            )
+                            continue
                         candidate.pop("content_text", None)
                     results.append(self.remember(candidate))
             total_pages = int(response.headers.get("X-WP-TotalPages", 1))
+            if page >= max_pages and total_pages > page:
+                self._discovery_warning = (
+                    f"Busca de Guaraí atingiu o limite configurado de {max_pages} páginas; "
+                    "o restante exige indexação em lote."
+                )
             if page >= total_pages or len(payload) < per_page:
                 break
             page += 1
@@ -431,8 +497,27 @@ class SigpubPortalStrategy(ConfiguredPortalStrategy):
     def search_remote(self, query: str, start_date: str, end_date: str) -> list[dict[str, object]]:
         if not query.strip():
             return []
-        search_url = self.config.endpoint()
-        initial = self._request("GET", search_url)
+        start = _parse_date(start_date)
+        end = _parse_date(end_date)
+        if end.date() < start.date():
+            raise ValueError("SIGPub end_date must be on or after start_date")
+        max_range_days = max(1, int(self.config.request.get("max_range_days", 180)))
+        token = self._load_search_token()
+        current = start
+        results: list[dict[str, object]] = []
+        seen: set[str] = set()
+        while current.date() <= end.date():
+            window_end = min(current + timedelta(days=max_range_days - 1), end)
+            for item in self._search_window(query, current, window_end, token):
+                key = str(item.get("edition_id") or item.get("content_url") or "")
+                if key and key not in seen:
+                    seen.add(key)
+                    results.append(item)
+            current = window_end + timedelta(days=1)
+        return results
+
+    def _load_search_token(self) -> str:
+        initial = self._request("GET", self.config.endpoint())
         token_match = re.search(
             r'name="busca_avancada\[_token\]"\s+value="([^"]+)"',
             initial.text,
@@ -440,16 +525,26 @@ class SigpubPortalStrategy(ConfiguredPortalStrategy):
         )
         if not token_match:
             raise SourceStructureChangedError("SIGPub search token was not found")
+        return token_match.group(1)
+
+    def _search_window(
+        self,
+        query: str,
+        start_date: datetime,
+        end_date: datetime,
+        token: str,
+    ) -> list[dict[str, object]]:
+        search_url = self.config.endpoint()
         params: dict[str, object] = {
             "busca_avancada[page]": 1,
             "busca_avancada[entidadeUsuaria]": self.config.request["entity_id"],
             "busca_avancada[nome_orgao]": "",
             "busca_avancada[titulo]": "",
             "busca_avancada[texto]": query,
-            "busca_avancada[dataInicio]": _parse_date(start_date).strftime("%d/%m/%Y"),
-            "busca_avancada[dataFim]": _parse_date(end_date).strftime("%d/%m/%Y"),
+            "busca_avancada[dataInicio]": start_date.strftime("%d/%m/%Y"),
+            "busca_avancada[dataFim]": end_date.strftime("%d/%m/%Y"),
             "busca_avancada[Enviar]": "Pesquisar",
-            "busca_avancada[_token]": token_match.group(1),
+            "busca_avancada[_token]": token,
         }
         response = self._request("GET", search_url, params=params)
         results: list[dict[str, object]] = []
@@ -466,16 +561,49 @@ class SigpubPortalStrategy(ConfiguredPortalStrategy):
             response = self._request("GET", next_url)
         return results
 
+    def preload_candidate_texts(self, items: list[dict[str, object]]) -> None:
+        pending = [item for item in items if not str(item.get("content_text") or "").strip()]
+        worker_count = min(
+            len(pending),
+            max(1, int(self.config.request.get("preload_content_workers", 1))),
+        )
+        if worker_count <= 1:
+            return
+
+        def load_copy(item: dict[str, object]) -> dict[str, object]:
+            copied = dict(item)
+            with requests.Session() as session:
+                self._load_candidate_text(copied, session=session)
+            return copied
+
+        with ThreadPoolExecutor(max_workers=worker_count) as executor:
+            futures = [executor.submit(load_copy, item) for item in pending]
+            for item, future in zip(pending, futures):
+                try:
+                    item.update(future.result())
+                except (requests.RequestException, ValueError, SourceStructureChangedError):
+                    # SearchService tentará o carregamento normal e registrará a falha
+                    # por candidato caso a repetição também não funcione.
+                    continue
+
     def list_editions(self, start_date: str, end_date: str) -> list[dict[str, object]]:
         # SIGPub's filtered publication search is authoritative. A blank query
         # would enumerate every municipal act and is intentionally avoided.
         return []
 
     def load_candidate_text(self, raw: dict[str, object]) -> str | None:
+        return self._load_candidate_text(raw, session=self._session)
+
+    def _load_candidate_text(
+        self,
+        raw: dict[str, object],
+        *,
+        session: requests.Session,
+    ) -> str | None:
         content_url = str(raw.get("content_url") or raw.get("original_url") or "")
         if not content_url:
             return None
-        response = self._request("GET", content_url)
+        response = self._request("GET", content_url, session=session)
         final_url = validate_url(str(response.url))
         article_match = re.search(
             r'<div\s+id="materia"[^>]*>(.*?)(?:</article>|<script\b)',
@@ -500,11 +628,18 @@ class SigpubPortalStrategy(ConfiguredPortalStrategy):
             raise SourceStructureChangedError("SIGPub publication URL is not loaded")
         return cached
 
-    def _request(self, method: str, url: str, **kwargs: object) -> requests.Response:
+    def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        session: requests.Session | None = None,
+        **kwargs: object,
+    ) -> requests.Response:
         configure_system_trust_store()
         headers = dict(self.config.request.get("headers", {}))
         headers.update(dict(kwargs.pop("headers", {})))
-        response = self._session.request(
+        response = (session or self._session).request(
             method,
             validate_url(url),
             headers=headers,

@@ -17,6 +17,7 @@ PALMAS_CONFIG = SourceConfigDefinition(
     download_path_template="/download/diario/{edition_id}/",
     request={
         "headers": {"User-Agent": "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"},
+        "stop_after_first_success": True,
         "search_params": {"opcao": "texto", "texto": "{query}", "dt_inicial": "{start_date}", "dt_final": "{end_date}"},
         "list_params": {"opcao": "datas", "dt_inicial": "{start_date}", "dt_final": "{end_date}"},
     },
@@ -49,6 +50,7 @@ TOCANTINS_CONFIG = SourceConfigDefinition(
     download_path_template="/diario/{edition_id}/download",
     request={
         "headers": {"User-Agent": "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"},
+        "stop_after_first_success": True,
         "search_params": {"por": "texto", "texto": "{query}", "data-inicial": "{start_date}", "data-final": "{end_date}"},
         "list_params": {"por": "texto", "texto": "", "data-inicial": "{start_date}", "data-final": "{end_date}"},
         "date_input_formats": ["%d/%m/%Y", "%Y-%m-%d"],
@@ -73,6 +75,7 @@ ARAGUAINA_CONFIG = SourceConfigDefinition(
     list_path="/publico/diario/calendario",
     download_path_template="/arquivo/{edition_id}", parser="JSON",
     behavior="araguaina_api", legacy_adapter_name="AraguainaDiarioAdapter",
+    request={"stop_after_first_success": True, "max_remote_range_days": 366},
 )
 
 GURUPI_CONFIG = SourceConfigDefinition(
@@ -167,6 +170,7 @@ GUARAI_CONFIG = SourceConfigDefinition(
         "category_id": 90,
         "per_page": 100,
         "max_pages": 20,
+        "max_pdf_fallback_days": 31,
     },
     normalization={"date_format": "%Y-%m-%d"},
 )
@@ -188,6 +192,8 @@ ARIQUEMES_CONFIG = SourceConfigDefinition(
         "headers": {"User-Agent": "WebCash-DiariosOficiais/0.4 (+auditoria de publicacoes oficiais)"},
         "entity_id": 1211,
         "max_pages": 20,
+        "max_range_days": 180,
+        "preload_content_workers": 6,
     },
     normalization={"date_format": "%d/%m/%Y"},
 )

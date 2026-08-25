@@ -29,14 +29,34 @@ class DynamicSearchEngine(BaseDiarioAdapter):
         self._pdf = pdf or PdfStrategy()
         self._exceptional = exceptional_adapter
         self._portal = build_portal_strategy(config, self._http)
+        delegate = self._portal or self._exceptional
         self.remote_search_authoritative = bool(
-            getattr(self._portal, "remote_search_authoritative", False)
+            config.request.get(
+                "remote_search_authoritative",
+                getattr(delegate, "remote_search_authoritative", False),
+            )
         )
         self.stop_after_first_success = bool(
-            getattr(self._portal, "stop_after_first_success", False)
+            config.request.get(
+                "stop_after_first_success",
+                getattr(delegate, "stop_after_first_success", False),
+            )
         )
         self.supports_query_variants = bool(
-            getattr(self._portal, "supports_query_variants", True)
+            config.request.get(
+                "supports_query_variants",
+                getattr(delegate, "supports_query_variants", True),
+            )
+        )
+        self.local_fallback_only = bool(
+            config.request.get(
+                "local_fallback_only",
+                getattr(delegate, "local_fallback_only", False),
+            )
+        )
+        self.max_remote_range_days = config.request.get(
+            "max_remote_range_days",
+            getattr(delegate, "max_remote_range_days", None),
         )
         if config.behavior != "generic" and exceptional_adapter is None and self._portal is None:
             raise ValueError(f"Behavior {config.behavior} requires an exceptional adapter")
@@ -168,6 +188,19 @@ class DynamicSearchEngine(BaseDiarioAdapter):
         if self._portal is not None:
             return self._portal.load_candidate_text(raw)
         return None
+
+    def get_discovery_warning(self) -> str | None:
+        delegate = self._portal or self._exceptional
+        loader = getattr(delegate, "get_discovery_warning", None)
+        if not callable(loader):
+            return None
+        return str(loader() or "").strip() or None
+
+    def preload_candidate_texts(self, items: list[dict[str, object]]) -> None:
+        delegate = self._portal or self._exceptional
+        preloader = getattr(delegate, "preload_candidate_texts", None)
+        if callable(preloader):
+            preloader(items)
 
     def _resolve_download_url(self, edition_id: str) -> str:
         if self._portal is not None:

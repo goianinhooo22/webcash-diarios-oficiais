@@ -132,6 +132,17 @@ def test_every_physical_source_has_a_valid_central_configuration() -> None:
         assert service.validate(source_id)["valid"] is True
 
 
+def test_dynamic_engine_applies_configured_discovery_optimizations() -> None:
+    service = SourceConfigService()
+
+    assert DynamicSearchEngine(service.get("PALMAS_DIARIO")).stop_after_first_success is True
+    assert DynamicSearchEngine(service.get("TOCANTINS_DOE")).stop_after_first_success is True
+    assert DynamicSearchEngine(service.get("ARAGUAINA_DIARIO"), exceptional_adapter=object()).stop_after_first_success is True
+    assert DynamicSearchEngine(
+        service.get("ARAGUAINA_DIARIO"), exceptional_adapter=object()
+    ).max_remote_range_days == 366
+
+
 def test_diagnostic_identifies_generic_and_exceptional_sources_without_live_network() -> None:
     palmas = diagnose_source("PALMAS_PREF")
     gurupi = diagnose_source("GURUPI_PREF")

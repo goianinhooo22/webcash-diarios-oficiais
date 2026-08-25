@@ -71,6 +71,8 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
     list_path = "/diarios-oficiais"
     user_agent = "WebCash-DiariosOficiais/0.2 (+auditoria de publicacoes oficiais)"
     max_listing_pages = 500
+    supports_query_variants = False
+    local_fallback_only = True
 
     def get_source_info(self) -> dict[str, object]:
         return {
@@ -301,6 +303,11 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
         current_url = validate_url(publication_url)
 
         for _ in range(5):
+            parsed = urlparse(current_url)
+            if parsed.path.lower().endswith(".pdf"):
+                if parsed.hostname != "diariooficial.gurupi.to.gov.br":
+                    raise ValueError("Invalid Gurupi diary PDF URL")
+                return current_url
             response = requests.get(
                 current_url,
                 headers={"User-Agent": self.user_agent},
@@ -316,9 +323,6 @@ class GurupiDiarioAdapter(BaseDiarioAdapter):
                 continue
 
             response.raise_for_status()
-            parsed = urlparse(current_url)
-            if parsed.path.lower().endswith(".pdf") and response.content.startswith(b"%PDF"):
-                return current_url
             raise SourceStructureChangedError("Visualização de Gurupi não resolveu para PDF oficial")
 
         raise SourceStructureChangedError("Excesso de redirects ao resolver PDF de Gurupi")

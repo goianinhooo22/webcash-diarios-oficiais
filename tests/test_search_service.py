@@ -173,6 +173,44 @@ def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_on
     assert repository.final_search_update["total_results"] == 1
 
 
+def test_shared_discovery_failure_is_not_repeated_for_two_scopes(monkeypatch) -> None:
+    counters = {"discover": 0}
+
+    class FakeRepository:
+        def __init__(self):
+            self.source_updates = []
+            self.final_search_update = None
+
+        def update_search(self, search_id, **values):
+            if values.get("progress_percentage") == 100:
+                self.final_search_update = values
+
+        def update_search_source(self, search_id, source_code, **values):
+            self.source_updates.append((source_code, values))
+
+    def fail_discovery(adapter, name, start_date, end_date):
+        counters["discover"] += 1
+        raise RuntimeError("fonte indisponível")
+
+    monkeypatch.setattr("app.services.search_service.get_adapter", lambda _code: object())
+    monkeypatch.setattr("app.services.search_service.discover_candidates", fail_discovery)
+    repository = FakeRepository()
+    service = SearchService(repository=repository)
+
+    service._execute_search(
+        SimpleNamespace(id="search-shared-error"),
+        ["MARIA TESTE"],
+        ["TOCANTINS_SECAD", "TOCANTINS_IGEPREV"],
+        datetime(2026, 1, 15),
+        datetime(2026, 1, 15),
+    )
+
+    assert counters["discover"] == 1
+    finished = [values for _code, values in repository.source_updates if values["status"] == "FAILED"]
+    assert len(finished) == 2
+    assert repository.final_search_update["status"] == "FAILED"
+
+
 def test_process_candidate_uses_official_html_and_preserves_evidence_hash() -> None:
     official_text = "PORTARIA Nº 12. EXONERAR MARIA TESTE do cargo em comissão."
 
@@ -201,7 +239,7 @@ def test_process_candidate_uses_official_html_and_preserves_evidence_hash() -> N
             return SimpleNamespace(id=f"{source_id}:{metadata['edition_id']}")
 
         def ensure_publication(self, **values):
-            assert values["page"] == "HTML"
+            assert values["page"] == "7"
             return SimpleNamespace(id="publication-html")
 
         def save_result(self, **values):
@@ -224,11 +262,12 @@ def test_process_candidate_uses_official_html_and_preserves_evidence_hash() -> N
             "publication_date": datetime(2026, 8, 24),
             "original_url": "https://guarai.to.gov.br/portal/diario-oficial/",
             "file_url": "https://guarai.to.gov.br/portal/diario-oficial/edicao-2361/",
+            "content_page": "7",
         },
         edition_cache={},
     )
 
     assert saved == 1
     assert repository.results[0]["category"] == "EXONERATION"
-    assert repository.results[0]["page"] == "HTML"
+    assert repository.results[0]["page"] == "7"
     assert repository.evidences[0]["file_hash"] == hashlib.sha256(official_text.encode("utf-8")).hexdigest()

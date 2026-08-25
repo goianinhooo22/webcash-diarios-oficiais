@@ -1,4 +1,4 @@
-# WebCash 0.4.0 Beta
+# WebCash 0.4.1 Beta
 
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
@@ -33,4 +33,6 @@ Para encerrar, pressione `Ctrl+C` na janela do inicializador ou feche essa janel
 - É necessário acesso à internet para consultar as fontes oficiais.
 - A primeira execução também usa a internet para instalar as dependências.
 - Um resultado vazio não deve ser considerado conclusivo quando uma fonte indicar falha.
+- `INCOMPLETE_RANGE` significa que o portal não cobriu todo o período; reduza o
+  intervalo ou aguarde uma futura indexação em lote.
 - Os resultados devem ser revisados antes da utilização do relatório.

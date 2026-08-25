@@ -107,3 +107,29 @@ def test_resolve_pdf_url_rejects_redirect_without_location(monkeypatch) -> None:
         adapter._resolve_pdf_url(
             "https://diariooficial.gurupi.to.gov.br/publicacoes/1548/visualizar"
         )
+
+
+def test_download_follows_redirect_without_downloading_pdf_twice(monkeypatch) -> None:
+    adapter = GurupiDiarioAdapter()
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status_code, *, headers=None, content=b""):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        if kwargs.get("allow_redirects") is False:
+            return FakeResponse(302, headers={"Location": "/arquivos/edicao-1548.pdf"})
+        return FakeResponse(200, content=b"%PDF-single-download")
+
+    monkeypatch.setattr("app.adapters.gurupi.diario.requests.get", fake_get)
+
+    assert adapter.download_edition("1548") == b"%PDF-single-download"
+    assert len(calls) == 2
+    assert sum(1 for _url, kwargs in calls if kwargs.get("allow_redirects") is not False) == 1
