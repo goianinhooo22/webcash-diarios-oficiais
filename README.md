@@ -1,220 +1,331 @@
-# Sistema de Pesquisa Inteligente em Diários Oficiais
+# WebCash — Pesquisa Inteligente em Diários Oficiais
 
-Sistema Python/FastAPI para pesquisar servidores em Diários Oficiais, preservar evidências e classificar atos administrativos relevantes.
+Aplicativo local em Python e FastAPI para pesquisar nomes em Diários Oficiais,
+identificar atos administrativos relevantes e preservar a evidência oficial de
+cada resultado.
 
-Versão atual: **0.4.0 Beta**. O aplicativo é executado localmente e não exige login ou senha.
+Versão atual: **0.4.0 Beta**. Não exige login, senha ou serviço de IA para
+funcionar. A interface, o processamento e o banco SQLite permanecem na máquina
+do usuário.
 
-Esta versão introduz o Motor Central de Consultas configurável e mantém compatibilidade com os adapters existentes.
+## O que mudou na versão 0.4.0 Beta
 
-## Estrutura
+- Motor Central de Consultas com fluxo único para todas as fontes;
+- configurações de fonte carregadas e validadas pelo `SourceConfigService`;
+- estratégias reutilizáveis para GET, POST, JSON, HTML e PDF;
+- comportamentos de plataforma para NúcleoGov, São José dos Campos, WordPress e
+  SIGPub/AROM;
+- adapters antigos preservados para compatibilidade e protocolos excepcionais;
+- normalização única de edições e resultados;
+- cache compartilhado entre Prefeitura e Previdência quando usam o mesmo Diário;
+- suporte a conteúdo oficial em HTML ou PDF, com hash e evidência nos dois casos;
+- diagnóstico de configuração e conexão por fonte;
+- pesquisas processadas em segundo plano, com progresso visível na interface;
+- proteção contra processamento duplicado e múltiplos envios do formulário;
+- dez novos convênios, totalizando dezoito escopos pesquisáveis.
 
-- `app/`: FastAPI, serviços, adapters, banco, parsers e utilidades
-- `alembic/`: migrations do banco
-- `docs/`: arquitetura e auditoria das fontes
-- `tests/`: testes unitários, integração e fixtures
-- `scripts/`: diagnóstico, inicialização e testes locais
+Princípio da arquitetura: **código para comportamentos; configuração para
+diferenças entre fontes**.
 
-## Fontes disponíveis
+## Convênios disponíveis
 
-Atualmente estão disponíveis dezoito escopos lógicos sobre nove Diários Oficiais:
+Os dezoito convênios são escopos lógicos. Eles utilizam nove fontes físicas e,
+quando possível, compartilham a mesma consulta e a mesma edição oficial.
 
-- `PALMAS_PREF` e `PALMAS_PREV`;
-- `TOCANTINS_SECAD` e `TOCANTINS_IGEPREV`;
-- `ARAGUAINA_PREF` e `ARAGUAINA_PREV`;
-- `GURUPI_PREF` e `GURUPI_PREV`;
-- `CARIRI_PREF` e `CARIRI_PREV`;
-- `SAO_JOSE_DOS_CAMPOS_PREF` e `SAO_JOSE_DOS_CAMPOS_PREV`;
-- `FORMOSO_DO_ARAGUAIA_PREF` e `FORMOSO_DO_ARAGUAIA_PREV`;
-- `ARIQUEMES_PREF` e `ARIQUEMES_PREV`;
-- `GUARAI_PREF` e `GUARAI_PREV`.
+| Município ou estado | Folha ativa | Previdência | Fonte física | Comportamento |
+| --- | --- | --- | --- | --- |
+| Palmas | `PALMAS_PREF` | `PALMAS_PREV` | `PALMAS_DIARIO` | Genérico configurável |
+| Estado do Tocantins | `TOCANTINS_SECAD` | `TOCANTINS_IGEPREV` | `TOCANTINS_DOE` | Genérico configurável |
+| Araguaína | `ARAGUAINA_PREF` | `ARAGUAINA_PREV` | `ARAGUAINA_DIARIO` | API excepcional |
+| Gurupi | `GURUPI_PREF` | `GURUPI_PREV` | `GURUPI_DIARIO` | Portal excepcional |
+| Cariri do Tocantins | `CARIRI_PREF` | `CARIRI_PREV` | `CARIRI_DIARIO` | NúcleoGov |
+| São José dos Campos | `SAO_JOSE_DOS_CAMPOS_PREF` | `SAO_JOSE_DOS_CAMPOS_PREV` | `SAO_JOSE_DOS_CAMPOS_DIARIO` | Portal SJC |
+| Formoso do Araguaia | `FORMOSO_DO_ARAGUAIA_PREF` | `FORMOSO_DO_ARAGUAIA_PREV` | `FORMOSO_DO_ARAGUAIA_DIARIO` | NúcleoGov |
+| Ariquemes | `ARIQUEMES_PREF` | `ARIQUEMES_PREV` | `ARIQUEMES_DIARIO` | SIGPub/AROM |
+| Guaraí | `GUARAI_PREF` | `GUARAI_PREV` | `GUARAI_DIARIO` | WordPress oficial |
 
-O Motor Central consulta cada fonte, normaliza edições e atos e reaproveita o fluxo
-existente de cache, confirmação do nome, classificação, hashes e evidências. Quando
-Prefeitura e Previdência compartilham o mesmo Diário, a descoberta e o processamento
-da edição acontecem uma única vez e o resultado é filtrado para o escopo correto.
+Na interface, esses escopos aparecem como:
 
-## Executar localmente no Windows
+- Palmas — Prefeitura e PREVIPALMAS;
+- Estado do Tocantins — SECAD e IGEPREV;
+- Araguaína — Prefeitura e Previdência;
+- Gurupi — Prefeitura e Gurupi Prev;
+- Cariri — Prefeitura e Previdência;
+- São José dos Campos — Prefeitura e Previdência;
+- Formoso do Araguaia — Prefeitura e Previdência;
+- Ariquemes — Prefeitura e Previdência;
+- Guaraí — Prefeitura e Previdência.
 
-### Inicialização automática para o usuário
-
-No Windows, dê dois cliques em:
+## Arquitetura do Motor Central
 
 ```text
-iniciar_webcash.bat
+Convênio selecionado
+  -> registro do escopo lógico
+    -> configuração da fonte física
+      -> DynamicSearchEngine
+        -> estratégia reutilizável ou adapter excepcional
+          -> consulta ao portal oficial
+            -> normalização do candidato
+              -> texto HTML oficial ou PDF
+                -> confirmação do nome e classificação
+                  -> edição, resultado, evidência e hash
 ```
 
-Na primeira execução, o inicializador localiza o Python, cria o ambiente isolado,
-baixa as dependências, prepara o banco e abre o aplicativo no navegador. Nas execuções
-seguintes, as dependências só são atualizadas quando o arquivo `requirements.txt` mudar.
+### `DynamicSearchEngine`
 
-Para encerrar o aplicativo, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
+É o ponto único de execução das fontes. Ele oferece o mesmo contrato esperado
+pelos serviços antigos e delega somente a parte específica de cada plataforma.
+O motor monta a consulta, executa a estratégia adequada, normaliza metadados,
+resolve o conteúdo oficial e fornece diagnóstico.
 
-### Inicialização manual para desenvolvimento
+### `SourceConfigService`
 
-### 1. Entrar na branch de desenvolvimento
+Carrega a configuração versionada de cada fonte física e aceita substituições
+persistidas no banco. A validação ocorre antes da consulta. A configuração contém
+somente diferenças declarativas, como:
+
+- URL base e endpoints;
+- método HTTP, parâmetros e headers públicos;
+- formatos de data;
+- paginação, timeout e limite de páginas;
+- parser HTML ou JSON;
+- mapeamento de campos e URL de download;
+- comportamento da plataforma e regras simples de normalização.
+
+Credenciais e segredos não são armazenados no JSON de configuração.
+
+### Estratégias e comportamentos reutilizáveis
+
+| Comportamento | Uso |
+| --- | --- |
+| `generic` | GET/POST, HTML/JSON e download de PDF dirigidos por configuração |
+| `nucleogov_api` | Cariri e Formoso do Araguaia |
+| `sjc_portal` | Busca JSON, calendário e PDF de São José dos Campos |
+| `wordpress_diary` | Posts oficiais e fallback para PDF em Guaraí |
+| `sigpub_portal` | Sessão e token público do SIGPub/AROM em Ariquemes |
+| `araguaina_api` | Encadeamento excepcional das APIs de Araguaína |
+| `gurupi_portal` | Paginação, Livewire e redirects controlados de Gurupi |
+
+Uma estratégia é compartilhada por todas as fontes da mesma plataforma. Um
+adapter completo só permanece quando o portal exige um protocolo que não pode
+ser representado com configuração simples.
+
+### `SearchService`
+
+O serviço de pesquisa conserva as regras de negócio que não devem virar
+configuração:
+
+- cache de descoberta por fonte física, nome e período;
+- cache do conteúdo e parsing por edição;
+- consulta única quando Prefeitura e Previdência compartilham o Diário;
+- confirmação do nome no texto oficial;
+- classificação do ato e filtro pelo tipo de convênio;
+- diferenciação entre zero resultados e falha técnica;
+- criação de evidência e hash SHA-256;
+- consolidação idempotente de resultados.
+
+Atos funcionais, como exoneração e desligamento, ficam no escopo da Prefeitura.
+Aposentadoria e pensão ficam no escopo previdenciário. Assim, compartilhar uma
+fonte física não mistura os resultados dos convênios.
+
+### Persistência e compatibilidade
+
+O fluxo existente de banco e repositórios foi reaproveitado. Continuam sendo
+persistidos:
+
+- pesquisas, pessoas e fontes selecionadas;
+- fonte física e configuração;
+- edição e publicação oficial;
+- resultado classificado;
+- evidência, trecho, página, URL e hash do arquivo ou HTML oficial.
+
+O schema continua administrado pelo Alembic. Os adapters anteriores não foram
+removidos e permanecem disponíveis para compatibilidade e comparação.
+
+## Formatos oficiais processados
+
+- APIs JSON com resultados e metadados estruturados;
+- páginas HTML de pesquisa e atos individuais;
+- conteúdo oficial incorporado em posts;
+- PDFs textuais disponibilizados pelo portal;
+- fallback de HTML para PDF quando o texto necessário não está no post.
+
+Todos os candidatos são normalizados para o mesmo contrato: identificador da
+edição, número, data de publicação, URL original e URL do conteúdo oficial.
+
+## Progresso, diagnóstico e confiabilidade
+
+A interface acompanha o processamento real e mostra:
+
+- pesquisa pendente, em execução, concluída, parcial ou com falha;
+- percentual de progresso;
+- fontes concluídas e em execução;
+- edições analisadas e resultados encontrados;
+- falha individual de cada fonte sem transformar o erro em resultado vazio.
+
+`ZERO_RESULTS` não é falha. Uma consulta executada normalmente pode terminar
+como `COMPLETED` com zero ocorrências. Timeout, indisponibilidade, mudança na
+estrutura do portal ou PDF sem texto são registrados separadamente e podem
+produzir `PARTIAL` ou `FAILED`.
+
+Diagnóstico disponível pela API:
+
+```text
+GET /api/sources/{source_id}/diagnostic
+GET /api/sources/{source_id}/diagnostic?live=true
+GET /api/sources/{source_id}/health
+```
+
+O primeiro endpoint valida a configuração. Com `live=true`, também executa uma
+verificação segura de conexão com a fonte oficial.
+
+## Interface e API
+
+A interface permite informar nomes, período e convênios, acompanhar a pesquisa,
+revisar ocorrências, abrir a publicação oficial e exportar relatório CSV.
+
+Principais endpoints:
+
+- `POST /api/searches`;
+- `GET /api/searches`;
+- `GET /api/searches/{search_id}`;
+- `GET /api/searches/{search_id}/results`;
+- `GET /api/searches/{search_id}/report.csv`;
+- `GET /api/results/{result_id}`;
+- `POST /api/results/{result_id}/review`;
+- `GET /api/sources`;
+- `GET /api/sources/coverage`.
+
+Status de revisão aceitos:
+
+- `PENDING_REVIEW`;
+- `CONFIRMED`;
+- `FALSE_POSITIVE`;
+- `IGNORED`.
+
+## Executar no Windows
+
+1. Baixe e extraia todo o ZIP da release.
+2. Certifique-se de que o computador possui Python 3.
+3. Dê dois cliques em `iniciar_webcash.bat`.
+4. Aguarde a preparação automática na primeira execução.
+5. Use o aplicativo em `http://127.0.0.1:8000/`.
+
+O inicializador localiza o Python, cria `.venv`, instala as dependências, copia
+`.env.example` somente quando `.env` não existe, executa as migrations e inicia o
+servidor sem modo de recarga. Para encerrar, pressione `Ctrl+C` na janela do
+inicializador ou feche essa janela.
+
+## Ambiente de desenvolvimento
+
+### Instalação
 
 ```powershell
 git fetch origin
 git checkout agent/palmas-mvp-fixes
 git pull
-```
-
-### 2. Criar e ativar o ambiente virtual
-
-```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
-
-Se o PowerShell bloquear a ativação por política de execução, abra um terminal com política adequada para a sessão ou utilize o Python do ambiente virtual diretamente.
-
-### 3. Instalar as dependências
-
-```powershell
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
 ```
 
-### 4. Preparar o arquivo de ambiente
-
-Se ainda não existir `.env`:
+Crie `.env` apenas se ainda não existir:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-O padrão local utiliza SQLite em `diarios.db`.
-
-### 5. Inicializar o banco
+Prepare o banco e inicie a aplicação:
 
 ```powershell
 python scripts/init_db.py
-```
-
-O schema é administrado pelo Alembic. O FastAPI não cria tabelas silenciosamente no startup.
-
-#### Se aparecer aviso de banco antigo
-
-Versões iniciais do projeto podiam criar `diarios.db` usando `create_all()` sem registrar migrations.
-
-Se `scripts/init_db.py` informar que encontrou um banco legado e você não precisa preservar os dados de desenvolvimento:
-
-```powershell
-Remove-Item .\diarios.db
-python scripts/init_db.py
-```
-
-Se houver algo importante nesse banco, faça backup antes de removê-lo.
-
-### 6. Rodar o smoke test local
-
-```powershell
 python scripts/manual_smoke_test.py
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-O resultado esperado é terminar com:
+## Testes
 
-```text
-LOCAL_SMOKE_TEST: PASS
-```
-
-### 7. Rodar os testes unitários
+Suíte automatizada:
 
 ```powershell
-pytest -m "not integration" -q
+pytest -q
 ```
 
-### 8. Validar as novas fontes em portais reais (opcional)
-
-Esse teste acessa os cinco portais oficiais e não altera o banco local:
+Validação ao vivo dos dez novos escopos, sem alterar o banco local:
 
 ```powershell
 python scripts/validate_new_sources.py
 ```
 
-### 9. Subir a API
+Validação realizada para a release:
 
-```powershell
-uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+- 143 testes automatizados aprovados;
+- 1 teste de integração opcional ignorado na suíte padrão;
+- dez escopos lógicos concluídos em cinco portais oficiais;
+- exoneração real confirmada em Cariri;
+- pensão real confirmada em São José dos Campos;
+- exoneração real confirmada em Formoso do Araguaia;
+- edições reais localizadas e processadas em Ariquemes e Guaraí;
+- pesquisa real pela interface acompanhada de 0% a 100%;
+- inicializador Windows validado diretamente a partir do ZIP da release.
 
-Health check:
+Essa validação é local e não significa aprovação do GitHub Actions. O histórico
+do CI possui ocorrência de `startup_failure` externa à suíte executada.
+
+## Segurança
+
+- validação TLS permanece habilitada;
+- não é utilizado `verify=False`;
+- URLs de resposta e download passam por allowlist;
+- redirects de fontes excepcionais são controlados;
+- credenciais não são expostas pelo diagnóstico;
+- `.env` local não é substituído pelo inicializador;
+- o servidor escuta apenas em `127.0.0.1` por padrão.
+
+## Estrutura do projeto
 
 ```text
-http://127.0.0.1:8000/api/health
+app/
+  adapters/          adapters existentes e registro dos escopos
+  api/               rotas FastAPI
+  core/              ambiente, segurança, TLS e exceções
+  database/          modelos, sessão e repositórios
+  parsers/           extração de HTML, PDF e texto
+  search_engine/     motor, configurações e estratégias de portal
+  services/          pesquisa, classificação, cobertura e evidências
+alembic/              migrations do banco
+docs/                 arquitetura, auditoria e notas da release
+frontend/             interface local
+scripts/              inicialização, diagnóstico e validação ao vivo
+tests/                testes unitários e de integração
 ```
 
-Interface do aplicativo:
+Arquivos centrais da nova arquitetura:
 
-```text
-http://127.0.0.1:8000/
-```
+- `app/search_engine/engine.py` — Motor Central;
+- `app/search_engine/source_config_service.py` — catálogo e configurações;
+- `app/search_engine/strategies.py` — estratégias genéricas;
+- `app/search_engine/portals.py` — comportamentos reutilizáveis de plataforma;
+- `app/adapters/registry.py` — fontes físicas e escopos lógicos;
+- `app/services/candidate_discovery.py` — descoberta centralizada;
+- `app/services/search_service.py` — cache, classificação e persistência.
 
-A interface permite informar nomes, período e convênios, acompanhar a pesquisa,
-consultar as evidências encontradas, revisar resultados e exportar o relatório em CSV.
+## Como adicionar uma nova fonte
 
-Swagger para testes manuais:
+1. Identifique se o portal usa uma plataforma já suportada.
+2. Cadastre a fonte física no `SourceConfigService`.
+3. Registre os escopos lógicos no `registry.py`.
+4. Adicione os domínios oficiais à allowlist.
+5. Reutilize uma estratégia existente sempre que possível.
+6. Crie comportamento excepcional somente quando o protocolo exigir.
+7. Adicione testes de configuração, parsing, descoberta e escopo.
+8. Valide um caso positivo e um caso sem ocorrência no portal real.
 
-```text
-http://127.0.0.1:8000/docs
-```
+Mais detalhes:
 
-## Primeiro teste manual pela Swagger
-
-Abra `POST /api/searches` e envie algo neste formato:
-
-```json
-{
-  "names": ["NOME COMPLETO DO SERVIDOR"],
-  "start_date": "2026-01-01",
-  "end_date": "2026-08-11",
-  "sources": ["PALMAS_PREF"]
-}
-```
-
-A resposta da pesquisa informa:
-
-- `status` geral;
-- progresso;
-- total de edições candidatas;
-- total de resultados confirmados;
-- estado de cada fonte;
-- `error_type` e `error_message` quando houver falha técnica.
-
-Depois consulte:
-
-- `GET /api/searches/{search_id}`
-- `GET /api/searches/{search_id}/results`
-- `GET /api/results/{result_id}`
-- `POST /api/results/{result_id}/review`
-
-Status de revisão aceitos:
-
-- `PENDING_REVIEW`
-- `CONFIRMED`
-- `FALSE_POSITIVE`
-- `IGNORED`
-
-## Regra de confiabilidade
-
-`ZERO_RESULTS` não é a mesma coisa que falha da fonte.
-
-Uma pesquisa sem ocorrências, mas processada normalmente, pode terminar como `COMPLETED` com `total_results = 0`.
-
-Problemas como timeout, mudança da estrutura do portal, PDF sem texto extraível ou erro de conexão são registrados separadamente na fonte e podem levar a `PARTIAL` ou `FAILED`.
-
-## IA
-
-A integração com IA continua opcional e está desativada nesta fase. O MVP deve funcionar sem IA.
-
-## Próximas etapas
-
-Antes de adicionar outro município ou órgão:
-
-1. cadastrar as diferenças simples em `SourceConfigService`;
-2. reutilizar um comportamento de portal já suportado quando couber;
-3. criar código excepcional somente quando o protocolo exigir estado ou token;
-4. executar os testes locais e a validação ao vivo;
-5. validar um caso com resultado real e um caso sem resultado.
-
-Mais detalhes em `docs/SOURCE_AUDIT.md` e `docs/ARCHITECTURE.md`.
+- `docs/ARCHITECTURE.md`;
+- `docs/DYNAMIC_SEARCH_ENGINE_PLAN.md`;
+- `docs/SOURCE_AUDIT.md`;
+- `docs/releases/v0.4.0-beta.md`;
+- `GUIA_RAPIDO.md`.
