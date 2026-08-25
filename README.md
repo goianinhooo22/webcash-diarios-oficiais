@@ -2,9 +2,9 @@
 
 Sistema Python/FastAPI para pesquisar servidores em Diários Oficiais, preservar evidências e classificar atos administrativos relevantes.
 
-Versão atual: **0.1 Beta Test**. O aplicativo é executado localmente e não exige login ou senha.
+Versão atual: **0.2 Beta**. O aplicativo é executado localmente e não exige login ou senha.
 
-Nesta fase, o foco é validar o MVP do Diário Oficial de Palmas antes de adicionar novas fontes.
+Esta versão introduz o Motor Central de Consultas configurável e mantém compatibilidade com os adapters existentes.
 
 ## Estrutura
 
@@ -14,13 +14,16 @@ Nesta fase, o foco é validar o MVP do Diário Oficial de Palmas antes de adicio
 - `tests/`: testes unitários, integração e fixtures
 - `scripts/`: diagnóstico, inicialização e testes locais
 
-## Fonte disponível
+## Fontes disponíveis
 
-Atualmente:
+Atualmente estão disponíveis oito escopos lógicos sobre quatro Diários Oficiais:
 
-- `PALMAS_PREF` — Diário Oficial da Prefeitura de Palmas
+- `PALMAS_PREF` e `PALMAS_PREV`;
+- `TOCANTINS_SECAD` e `TOCANTINS_IGEPREV`;
+- `ARAGUAINA_PREF` e `ARAGUAINA_PREV`;
+- `GURUPI_PREF` e `GURUPI_PREV`.
 
-O adapter usa a busca pública oficial do portal e, quando encontra uma edição candidata, baixa o PDF, extrai o texto com PyMuPDF, procura o nome no conteúdo e salva evidência somente quando a ocorrência é realmente localizada.
+O Motor Central consulta cada fonte, normaliza as edições e reaproveita o fluxo existente de cache, download de PDF, confirmação do nome, classificação e evidências.
 
 ## Executar localmente no Windows
 

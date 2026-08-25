@@ -1,4 +1,4 @@
-# WebCash 0.1 Beta Test
+# WebCash 0.2 Beta
 
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
