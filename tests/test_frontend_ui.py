@@ -21,8 +21,12 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="endDate"' in content
     assert 'id="sourceList"' in content
     assert 'id="resultsSection"' in content
+    assert 'id="progressPanel"' in content
+    assert 'id="searchProgress"' in content
     assert "/api/sources/coverage" in content
     assert "/api/searches" in content
+    assert "pollSearch" in content
+    assert "Já existe uma pesquisa em andamento" in content
     assert "WebCash 0.4.0 Beta" in content
 
 

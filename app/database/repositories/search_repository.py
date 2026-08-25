@@ -165,6 +165,24 @@ class SearchRepository:
     def get_search(self, search_id: str) -> Search | None:
         return self._session.get(Search, search_id)
 
+    def claim_search(self, search_id: str) -> bool:
+        """Atomically move a pending search to RUNNING.
+
+        This prevents double clicks, retries or duplicated background tasks from
+        processing the same search more than once.
+        """
+        claimed = (
+            self._session.query(Search)
+            .filter(Search.id == search_id, Search.status == "PENDING")
+            .update(
+                {Search.status: "RUNNING", Search.updated_at: datetime.now()},
+                synchronize_session=False,
+            )
+        )
+        self._session.commit()
+        self._session.expire_all()
+        return claimed == 1
+
     def get_search_sources(self, search_id: str) -> list[SearchSource]:
         return (
             self._session.query(SearchSource)

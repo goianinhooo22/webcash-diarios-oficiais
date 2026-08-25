@@ -41,6 +41,33 @@ def test_search_service_persists_search_and_persons_in_db() -> None:
     assert stored_search.id == search.id
 
 
+def test_process_search_does_not_execute_same_search_twice(monkeypatch) -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    repository = SearchRepository(session=session)
+    service = SearchService(repository=repository)
+    search = repository.create_search(
+        names=["Maria Teste"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 2),
+        source_codes=["PALMAS_PREF"],
+    )
+    executions = []
+
+    def fake_execute(current_search, names, sources, start_date, end_date):
+        executions.append((current_search.id, names, sources))
+        repository.update_search(current_search.id, status="COMPLETED", progress_percentage=100)
+
+    monkeypatch.setattr(service, "_execute_search", fake_execute)
+
+    service.process_search(search.id)
+    service.process_search(search.id)
+
+    assert executions == [(search.id, ["Maria Teste"], ["PALMAS_PREF"])]
+    assert repository.get_search(search.id).status == "COMPLETED"
+
+
 def test_shared_tocantins_physical_source_is_discovered_downloaded_and_parsed_once(monkeypatch) -> None:
     counters = {"discover": 0, "download": 0, "parse": 0}
 

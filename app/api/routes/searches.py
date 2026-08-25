@@ -2,12 +2,13 @@ from datetime import date
 import csv
 import io
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services.coverage_service import build_coverage_summary, resolve_requested_sources
 from app.services.search_service import SearchService
+from app.workers.search_worker import run_search
 
 router = APIRouter(prefix="/searches", tags=["searches"])
 
@@ -152,8 +153,8 @@ def _build_csv_content(rows: list[dict[str, object]]) -> str:
     return buffer.getvalue()
 
 
-@router.post("")
-def create_search(payload: SearchCreateRequest) -> dict[str, object]:
+@router.post("", status_code=202)
+def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTasks) -> dict[str, object]:
     if not payload.resolved_names:
         raise HTTPException(status_code=400, detail="At least one name is required")
 
@@ -168,7 +169,7 @@ def create_search(payload: SearchCreateRequest) -> dict[str, object]:
     effective_payload = payload.model_copy(update={"sources": resolved_sources})
     service = SearchService()
     try:
-        search = service.create_search(effective_payload, run_processing=True)
+        search = service.create_search(effective_payload, run_processing=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -181,10 +182,11 @@ def create_search(payload: SearchCreateRequest) -> dict[str, object]:
         mode=coverage_mode,
     )
     data["message"] = (
-        "Pesquisa registrada e processada nos convênios implementados e habilitados."
+        "Pesquisa registrada e iniciada nos convênios implementados e habilitados."
         if payload.unknown_convenio
-        else "Pesquisa registrada e processada com as fontes habilitadas."
+        else "Pesquisa registrada e iniciada com as fontes habilitadas."
     )
+    background_tasks.add_task(run_search, str(search.id))
     return data
 
 

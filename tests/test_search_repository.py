@@ -50,3 +50,20 @@ def test_results_are_linked_to_the_correct_person() -> None:
     assert joao is not None
     assert stored.person_id == maria.id
     assert stored.person_id != joao.id
+
+
+def test_pending_search_can_only_be_claimed_once() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    repository = SearchRepository(session=session)
+    search = repository.create_search(
+        names=["Maria Costa"],
+        start_date=datetime(2026, 1, 1),
+        end_date=datetime(2026, 1, 2),
+        source_codes=["PALMAS_PREF"],
+    )
+
+    assert repository.claim_search(search.id) is True
+    assert repository.claim_search(search.id) is False
+    assert repository.get_search(search.id).status == "RUNNING"

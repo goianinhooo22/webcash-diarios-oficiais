@@ -523,6 +523,44 @@
         font-weight: 700;
       }
 
+      .search-progress {
+        margin-top: 0.85rem;
+        border: 1px solid var(--blue-100);
+        border-radius: 12px;
+        background: #f5faff;
+        padding: 0.85rem;
+      }
+
+      .search-progress[hidden] {
+        display: none;
+      }
+
+      .search-progress-header {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-bottom: 0.55rem;
+        color: var(--navy-800);
+        font-size: 0.8rem;
+        font-weight: 780;
+      }
+
+      .search-progress progress {
+        width: 100%;
+        height: 12px;
+        overflow: hidden;
+        border: 0;
+        border-radius: 999px;
+        accent-color: var(--blue-600);
+      }
+
+      .search-progress small {
+        display: block;
+        margin-top: 0.45rem;
+        color: var(--slate-500);
+        line-height: 1.4;
+      }
+
       .history-card {
         position: sticky;
         top: 92px;
@@ -985,6 +1023,14 @@
               <span id="submitText">Pesquisar nos Diários Oficiais</span>
             </button>
             <p id="formMessage" class="form-message" role="status" aria-live="polite"></p>
+            <div id="progressPanel" class="search-progress" role="status" aria-live="polite" hidden>
+              <div class="search-progress-header">
+                <span id="progressText">Preparando pesquisa...</span>
+                <span id="progressPercentage">0%</span>
+              </div>
+              <progress id="searchProgress" max="100" value="0">0%</progress>
+              <small id="progressSources">Aguardando o início das fontes.</small>
+            </div>
           </form>
         </section>
 
@@ -1034,6 +1080,8 @@
         coverage: [],
         currentSearchId: null,
         resultData: null,
+        isSubmitting: false,
+        pollToken: 0,
       };
 
       const elements = {
@@ -1051,6 +1099,11 @@
         submitButton: document.querySelector("#submitButton"),
         submitText: document.querySelector("#submitText"),
         formMessage: document.querySelector("#formMessage"),
+        progressPanel: document.querySelector("#progressPanel"),
+        progressText: document.querySelector("#progressText"),
+        progressPercentage: document.querySelector("#progressPercentage"),
+        searchProgress: document.querySelector("#searchProgress"),
+        progressSources: document.querySelector("#progressSources"),
         refreshHistory: document.querySelector("#refreshHistory"),
         historyList: document.querySelector("#historyList"),
         resultsSection: document.querySelector("#resultsSection"),
@@ -1238,12 +1291,38 @@
         });
       }
 
-      function setSubmitting(isSubmitting) {
+      function setSubmitting(isSubmitting, progress = null) {
         elements.submitButton.disabled = isSubmitting;
         elements.submitButton.classList.toggle("is-loading", isSubmitting);
         elements.submitText.textContent = isSubmitting
-          ? "Consultando as fontes oficiais..."
+          ? (progress === null ? "Iniciando pesquisa..." : `Pesquisa em andamento · ${progress}%`)
           : "Pesquisar nos Diários Oficiais";
+      }
+
+      function renderProgress(search) {
+        const percentage = Math.max(0, Math.min(100, Number(search.progress_percentage) || 0));
+        const sources = search.sources || [];
+        const running = sources.filter((source) => source.status === "RUNNING").length;
+        const finished = sources.filter((source) =>
+          ["COMPLETED", "PARTIAL", "FAILED", "ZERO_RESULTS"].includes(source.status)
+        ).length;
+        const terminal = ["COMPLETED", "PARTIAL", "FAILED"].includes(search.status);
+        elements.progressPanel.hidden = false;
+        elements.searchProgress.value = percentage;
+        elements.searchProgress.textContent = `${percentage}%`;
+        elements.progressPercentage.textContent = `${percentage}%`;
+        elements.progressText.textContent = terminal
+          ? (search.status === "FAILED" ? "Pesquisa encerrada com falha" : "Pesquisa concluída")
+          : "Consultando as fontes oficiais";
+        elements.progressSources.textContent = terminal
+          ? `${finished} de ${sources.length} fontes finalizadas.`
+          : `${finished} de ${sources.length} fontes finalizadas${running ? `; ${running} em execução` : "; aguardando início"}.`;
+        setSubmitting(!terminal, percentage);
+        return terminal;
+      }
+
+      function wait(milliseconds) {
+        return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
       }
 
       function setFormMessage(message, isError = false) {
@@ -1277,6 +1356,10 @@
 
       async function submitSearch(event) {
         event.preventDefault();
+        if (state.isSubmitting) {
+          setFormMessage("Já existe uma pesquisa em andamento. Aguarde a conclusão.");
+          return;
+        }
         setFormMessage("");
 
         let names;
@@ -1296,8 +1379,14 @@
         };
         if (!unknown) payload.sources = selectedSources();
 
-        setSubmitting(true);
-        setFormMessage("Aguarde. Algumas fontes podem levar alguns minutos para responder.");
+        state.isSubmitting = true;
+        setSubmitting(true, 0);
+        elements.progressPanel.hidden = false;
+        elements.searchProgress.value = 0;
+        elements.progressPercentage.textContent = "0%";
+        elements.progressText.textContent = "Registrando a pesquisa";
+        elements.progressSources.textContent = "Aguardando o início das fontes.";
+        setFormMessage("A pesquisa continuará em segundo plano. Não clique novamente.");
         try {
           const search = await api("/api/searches", {
             method: "POST",
@@ -1305,12 +1394,13 @@
           });
           state.currentSearchId = search.search_id;
           window.history.replaceState({}, "", `?search=${encodeURIComponent(search.search_id)}`);
-          await loadResults(search.search_id, true);
+          await pollSearch(search.search_id, true);
           await loadHistory();
-          setFormMessage("Pesquisa concluída.");
         } catch (error) {
           setFormMessage(error.message, true);
+          elements.progressText.textContent = "Não foi possível acompanhar a pesquisa";
         } finally {
+          state.isSubmitting = false;
           setSubmitting(false);
         }
       }
@@ -1401,17 +1491,47 @@
       function renderResults(data) {
         const search = data.search || {};
         const results = data.results || [];
+        const terminal = ["COMPLETED", "PARTIAL", "FAILED"].includes(search.status);
         state.resultData = data;
         elements.resultsSection.hidden = false;
         elements.exportLink.href = `/api/searches/${encodeURIComponent(search.search_id)}/report.csv`;
+        elements.exportLink.hidden = !terminal;
         elements.resultsSubtitle.textContent = results.length
           ? `${results.length} ${results.length === 1 ? "ocorrência encontrada" : "ocorrências encontradas"}. Revise os itens antes de utilizar o relatório.`
-          : "Nenhuma ocorrência relevante foi localizada nas fontes concluídas.";
+          : (terminal
+            ? "Nenhuma ocorrência relevante foi localizada nas fontes concluídas."
+            : "A pesquisa está em andamento. Os resultados aparecerão conforme o processamento avançar.");
         renderSummary(search, results);
         renderSourceAlerts(search);
         elements.resultList.innerHTML = results.length
           ? results.map(resultCard).join("")
-          : '<div class="empty-note">A pesquisa terminou sem ocorrências. Confira acima se todas as fontes foram concluídas normalmente.</div>';
+          : (terminal
+            ? '<div class="empty-note">A pesquisa terminou sem ocorrências. Confira acima se todas as fontes foram concluídas normalmente.</div>'
+            : '<div class="empty-note">Consultando e analisando as publicações oficiais...</div>');
+      }
+
+      async function pollSearch(searchId, shouldScroll = false) {
+        const token = ++state.pollToken;
+        let firstRender = true;
+        while (token === state.pollToken) {
+          const data = await api(`/api/searches/${encodeURIComponent(searchId)}/results`);
+          state.currentSearchId = searchId;
+          renderResults(data);
+          const terminal = renderProgress(data.search || {});
+          if (shouldScroll && firstRender) {
+            elements.progressPanel.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+          firstRender = false;
+          if (terminal) {
+            setFormMessage(data.search.status === "FAILED"
+              ? "A pesquisa terminou com falha. Confira as fontes abaixo."
+              : "Pesquisa concluída.", data.search.status === "FAILED");
+            return data;
+          }
+          setFormMessage("Pesquisa em andamento. Você pode acompanhar o progresso abaixo.");
+          await wait(1000);
+        }
+        return null;
       }
 
       async function loadResults(searchId, shouldScroll = false) {
@@ -1501,7 +1621,13 @@
         if (!item) return;
         const searchId = item.dataset.searchId;
         window.history.replaceState({}, "", `?search=${encodeURIComponent(searchId)}`);
-        loadResults(searchId, true);
+        state.isSubmitting = true;
+        pollSearch(searchId, true)
+          .catch((error) => setFormMessage(error.message, true))
+          .finally(() => {
+            state.isSubmitting = false;
+            setSubmitting(false);
+          });
       });
       elements.resultList.addEventListener("click", (event) => {
         const button = event.target.closest("[data-review]");
@@ -1515,7 +1641,17 @@
         await Promise.all([checkConnection(), loadCoverage(), loadHistory()]);
         updateUnknownState();
         const requestedSearch = new URLSearchParams(window.location.search).get("search");
-        if (requestedSearch) await loadResults(requestedSearch, true);
+        if (requestedSearch) {
+          state.isSubmitting = true;
+          try {
+            await pollSearch(requestedSearch, true);
+          } catch (error) {
+            setFormMessage(error.message, true);
+          } finally {
+            state.isSubmitting = false;
+            setSubmitting(false);
+          }
+        }
       }
 
       initialize();

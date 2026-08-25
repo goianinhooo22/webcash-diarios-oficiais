@@ -74,6 +74,33 @@ class SearchService:
     def get_search(self, search_id: str) -> Any:
         return self._repository.get_search(search_id)
 
+    def process_search(self, search_id: str) -> Any:
+        """Process one persisted search exactly once from a background worker."""
+        if not self._repository.claim_search(search_id):
+            return self._repository.get_search(search_id)
+
+        search = self._repository.get_search(search_id)
+        if search is None:
+            raise ValueError(f"Search {search_id} not found")
+
+        names = [str(person.name) for person in self._repository.list_search_people(search_id)]
+        sources = [str(item.source_id) for item in self._repository.get_search_sources(search_id)]
+        try:
+            self._execute_search(search, names, sources, search.start_date, search.end_date)
+        except Exception as exc:
+            self._repository.update_search(search_id, status="FAILED")
+            for source in self._repository.get_search_sources(search_id):
+                if str(source.status) not in {"COMPLETED", "FAILED"}:
+                    self._repository.update_search_source(
+                        search_id,
+                        str(source.source_id),
+                        status="FAILED",
+                        error_type=self._classify_error(exc),
+                        error_message=str(exc),
+                    )
+            raise
+        return self._repository.get_search(search_id)
+
     def get_search_sources(self, search_id: str) -> list[Any]:
         return self._repository.get_search_sources(search_id)
 
