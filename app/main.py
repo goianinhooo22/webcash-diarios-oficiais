@@ -13,7 +13,7 @@ configure_system_trust_store()
 
 FRONTEND_INDEX = Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 
-app = FastAPI(title="Diários Oficiais Search", version="0.2.0-beta")
+app = FastAPI(title="Diários Oficiais Search", version="0.4.0")
 
 app.include_router(searches.router, prefix="/api")
 app.include_router(gurupi_bulk.router, prefix="/api")
