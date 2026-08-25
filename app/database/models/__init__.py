@@ -8,3 +8,4 @@ from app.database.models.search_person import SearchPerson
 from app.database.models.search_result import SearchResult
 from app.database.models.search_source import SearchSource
 from app.database.models.source import Source
+from app.database.models.source_config import SourceConfig

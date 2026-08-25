@@ -9,6 +9,8 @@ from app.adapters.gurupi.diario import GurupiDiarioAdapter
 from app.adapters.palmas.diario import PalmasAdapter
 from app.adapters.tocantins.diario import TocantinsDOEAdapter
 from app.core.config import settings
+from app.search_engine.engine import DynamicSearchEngine
+from app.search_engine.source_config_service import SourceConfigService
 
 
 @dataclass(frozen=True)
@@ -17,7 +19,6 @@ class SearchScope:
     name: str
     entity_type: str
     physical_source_id: str
-    adapter_class: Type[BaseDiarioAdapter]
     relevant_categories: frozenset[str]
 
 
@@ -63,7 +64,6 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="Prefeitura de Palmas",
         entity_type="PREF",
         physical_source_id="PALMAS_DIARIO",
-        adapter_class=PalmasAdapter,
         relevant_categories=FUNCTIONAL_CATEGORIES,
     ),
     "PALMAS_PREV": SearchScope(
@@ -71,7 +71,6 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="PREVIPALMAS - Instituto de Previdência Social do Município de Palmas",
         entity_type="PREV",
         physical_source_id="PALMAS_DIARIO",
-        adapter_class=PalmasAdapter,
         relevant_categories=PREVIDENCIARY_CATEGORIES,
     ),
     "TOCANTINS_SECAD": SearchScope(
@@ -79,7 +78,6 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="Estado do Tocantins - SECAD",
         entity_type="STATE_ADMIN",
         physical_source_id="TOCANTINS_DOE",
-        adapter_class=TocantinsDOEAdapter,
         relevant_categories=FUNCTIONAL_CATEGORIES,
     ),
     "TOCANTINS_IGEPREV": SearchScope(
@@ -87,7 +85,6 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="Estado do Tocantins - IGEPREV",
         entity_type="STATE_PREV",
         physical_source_id="TOCANTINS_DOE",
-        adapter_class=TocantinsDOEAdapter,
         relevant_categories=PREVIDENCIARY_CATEGORIES,
     ),
     "ARAGUAINA_PREF": SearchScope(
@@ -95,7 +92,6 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="Prefeitura de Araguaína",
         entity_type="PREF",
         physical_source_id="ARAGUAINA_DIARIO",
-        adapter_class=AraguainaDiarioAdapter,
         relevant_categories=FUNCTIONAL_CATEGORIES,
     ),
     "ARAGUAINA_PREV": SearchScope(
@@ -103,7 +99,6 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="IMPAR - Instituto de Previdência e Assistência dos Servidores de Araguaína",
         entity_type="PREV",
         physical_source_id="ARAGUAINA_DIARIO",
-        adapter_class=AraguainaDiarioAdapter,
         relevant_categories=PREVIDENCIARY_CATEGORIES,
     ),
     "GURUPI_PREF": SearchScope(
@@ -111,7 +106,6 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="Prefeitura de Gurupi",
         entity_type="PREF",
         physical_source_id="GURUPI_DIARIO",
-        adapter_class=GurupiDiarioAdapter,
         relevant_categories=FUNCTIONAL_CATEGORIES,
     ),
     "GURUPI_PREV": SearchScope(
@@ -119,13 +113,22 @@ SEARCH_SCOPES: dict[str, SearchScope] = {
         name="GURUPIPREV - Instituto de Previdência Social do Município de Gurupi",
         entity_type="PREV",
         physical_source_id="GURUPI_DIARIO",
-        adapter_class=GurupiDiarioAdapter,
         relevant_categories=PREVIDENCIARY_CATEGORIES,
     ),
 }
 
+PHYSICAL_LEGACY_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
+    "PALMAS_DIARIO": PalmasAdapter,
+    "TOCANTINS_DOE": TocantinsDOEAdapter,
+    "ARAGUAINA_DIARIO": AraguainaDiarioAdapter,
+    "GURUPI_DIARIO": GurupiDiarioAdapter,
+}
+
+# Kept for callers that import the old registry constant. Runtime resolution
+# below always returns DynamicSearchEngine.
 SOURCE_ADAPTERS: dict[str, Type[BaseDiarioAdapter]] = {
-    code: scope.adapter_class for code, scope in SEARCH_SCOPES.items()
+    code: PHYSICAL_LEGACY_ADAPTERS[scope.physical_source_id]
+    for code, scope in SEARCH_SCOPES.items()
 }
 
 
@@ -153,7 +156,12 @@ def category_allowed_for_scope(source_code: str, category: str) -> bool:
 
 
 def get_adapter(source_code: str) -> BaseDiarioAdapter:
-    return get_scope(source_code).adapter_class()
+    scope = get_scope(source_code)
+    config = SourceConfigService().get(scope.physical_source_id)
+    exceptional_adapter: BaseDiarioAdapter | None = None
+    if config.behavior != "generic":
+        exceptional_adapter = PHYSICAL_LEGACY_ADAPTERS[scope.physical_source_id]()
+    return DynamicSearchEngine(config, exceptional_adapter=exceptional_adapter)
 
 
 def get_adapters() -> list[BaseDiarioAdapter]:
@@ -162,7 +170,7 @@ def get_adapters() -> list[BaseDiarioAdapter]:
 
 def get_scope_info(source_code: str) -> dict[str, object]:
     scope = get_scope(source_code)
-    adapter = scope.adapter_class()
+    adapter = get_adapter(source_code)
     physical = adapter.get_source_info()
     return {
         "id": scope.code,

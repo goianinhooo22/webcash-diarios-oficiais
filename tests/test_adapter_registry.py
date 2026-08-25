@@ -5,6 +5,7 @@ from app.adapters.registry import (
     get_registered_scope_codes,
     get_scope_info,
 )
+from app.search_engine.engine import DynamicSearchEngine
 
 
 def test_registered_scopes_include_implemented_city_and_state_scopes() -> None:
@@ -64,6 +65,7 @@ def test_get_adapter_returns_correct_physical_diary_adapter() -> None:
     palmas_adapter = get_adapter("PALMAS_PREF")
     tocantins_adapter = get_adapter("TOCANTINS_SECAD")
     araguaina_adapter = get_adapter("ARAGUAINA_PREF")
+    gurupi_adapter = get_adapter("GURUPI_PREF")
 
     assert palmas_adapter.get_source_info()["id"] == "PALMAS_DIARIO"
     assert palmas_adapter.get_source_info()["adapter_name"] == "PalmasAdapter"
@@ -71,6 +73,14 @@ def test_get_adapter_returns_correct_physical_diary_adapter() -> None:
     assert tocantins_adapter.get_source_info()["adapter_name"] == "TocantinsDOEAdapter"
     assert araguaina_adapter.get_source_info()["id"] == "ARAGUAINA_DIARIO"
     assert araguaina_adapter.get_source_info()["adapter_name"] == "AraguainaDiarioAdapter"
+    assert gurupi_adapter.get_source_info()["adapter_name"] == "GurupiDiarioAdapter"
+    assert all(
+        isinstance(adapter, DynamicSearchEngine)
+        for adapter in (palmas_adapter, tocantins_adapter, araguaina_adapter, gurupi_adapter)
+    )
+    assert {adapter.get_source_info()["behavior"] for adapter in (palmas_adapter, tocantins_adapter)} == {"generic"}
+    assert araguaina_adapter.get_source_info()["behavior"] == "araguaina_api"
+    assert gurupi_adapter.get_source_info()["behavior"] == "gurupi_portal"
 
 
 def test_scope_category_filter_separates_functional_and_previdenciary_events() -> None:
