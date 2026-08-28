@@ -55,20 +55,20 @@ def _serialize_result(result: object) -> dict[str, object]:
 
 @router.get("/{result_id}")
 def get_result(result_id: str) -> dict[str, object]:
-    service = SearchService()
-    result = service.get_result(result_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Result not found")
-    return _serialize_result(result)
+    with SearchService() as service:
+        result = service.get_result(result_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Result not found")
+        return _serialize_result(result)
 
 
 @router.post("/{result_id}/review")
 def review_result(result_id: str, payload: ReviewRequest) -> dict[str, object]:
-    service = SearchService()
     try:
-        result = service.review_result(result_id, payload.review_status)
+        with SearchService() as service:
+            result = service.review_result(result_id, payload.review_status)
+            return _serialize_result(result)
     except ValueError as exc:
         message = str(exc)
         status_code = 404 if "not found" in message.lower() else 400
         raise HTTPException(status_code=status_code, detail=message) from exc
-    return _serialize_result(result)

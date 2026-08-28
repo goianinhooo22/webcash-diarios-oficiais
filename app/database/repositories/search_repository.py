@@ -34,7 +34,19 @@ _EFFECT_PRIORITY = {
 
 class SearchRepository:
     def __init__(self, session: Any | None = None) -> None:
-        self._session: Session = session or SessionLocal()
+        self._owns_session = session is None
+        self._session: Session = session if session is not None else SessionLocal()
+
+    def close(self) -> None:
+        """Release the database connection when this repository created it."""
+        if self._owns_session:
+            self._session.close()
+
+    def __enter__(self) -> "SearchRepository":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self.close()
 
     def ensure_source(self, source_info: dict[str, object]) -> Source:
         source_id = str(source_info.get("id") or source_info.get("code") or "").strip()

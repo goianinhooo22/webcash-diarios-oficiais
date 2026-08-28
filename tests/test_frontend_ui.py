@@ -27,11 +27,11 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/api/searches" in content
     assert "pollSearch" in content
     assert "Já existe uma pesquisa em andamento" in content
-    assert "WebCash 0.4.2 Beta" in content
+    assert "WebCash 0.4.3 Beta" in content
 
 
-def test_application_is_identified_as_version_042() -> None:
-    assert app.version == "0.4.2-beta"
+def test_application_is_identified_as_version_043() -> None:
+    assert app.version == "0.4.3-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:
@@ -57,6 +57,8 @@ def test_windows_starter_prepares_dependencies_database_and_local_server() -> No
     assert "preflight --apply-safe" in powershell_content
     assert "uvicorn app.main:app" in powershell_content
     assert "127.0.0.1" in powershell_content
+    assert "$OutputEncoding = $utf8Encoding" in powershell_content
+    assert powershell_file.read_bytes().startswith(b"\xef\xbb\xbf")
 
 
 def test_beta_environment_enables_every_implemented_scope() -> None:

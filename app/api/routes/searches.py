@@ -167,14 +167,17 @@ def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTask
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     effective_payload = payload.model_copy(update={"sources": resolved_sources})
-    service = SearchService()
     try:
-        search = service.create_search(effective_payload, run_processing=False)
+        with SearchService() as service:
+            search = service.create_search(effective_payload, run_processing=False)
+            search_id = str(search.id)
+            data = _serialize_search(search)
+            data["sources"] = [
+                _serialize_source(item) for item in service.get_search_sources(search_id)
+            ]
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    data = _serialize_search(search)
-    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(str(search.id))]
     data["coverage"] = build_coverage_summary(
         start_date=payload.start_date,
         end_date=payload.end_date,
@@ -186,47 +189,51 @@ def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTask
         if payload.unknown_convenio
         else "Pesquisa registrada e iniciada com as fontes habilitadas."
     )
-    background_tasks.add_task(run_search, str(search.id))
+    background_tasks.add_task(run_search, search_id)
     return data
 
 
 @router.get("")
 def list_searches() -> list[dict[str, object]]:
-    service = SearchService()
-    return [_serialize_search(search) for search in service.list_searches()]
+    with SearchService() as service:
+        return [_serialize_search(search) for search in service.list_searches()]
 
 
 @router.get("/{search_id}")
 def get_search(search_id: str) -> dict[str, object]:
-    service = SearchService()
-    search = service.get_search(search_id)
-    if search is None:
-        raise HTTPException(status_code=404, detail="Search not found")
-    data = _serialize_search(search)
-    data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
-    return data
+    with SearchService() as service:
+        search = service.get_search(search_id)
+        if search is None:
+            raise HTTPException(status_code=404, detail="Search not found")
+        data = _serialize_search(search)
+        data["sources"] = [
+            _serialize_source(item) for item in service.get_search_sources(search_id)
+        ]
+        return data
 
 
 @router.get("/{search_id}/results")
 def get_search_results(search_id: str) -> dict[str, object]:
-    service = SearchService()
-    search = service.get_search(search_id)
-    if search is None:
-        raise HTTPException(status_code=404, detail="Search not found")
-    results = service.list_results(search_id)
-    search_data = _serialize_search(search)
-    search_data["sources"] = [_serialize_source(item) for item in service.get_search_sources(search_id)]
-    return {
-        "search": search_data,
-        "results": [_serialize_result(result) for result in results],
-    }
+    with SearchService() as service:
+        search = service.get_search(search_id)
+        if search is None:
+            raise HTTPException(status_code=404, detail="Search not found")
+        results = service.list_results(search_id)
+        search_data = _serialize_search(search)
+        search_data["sources"] = [
+            _serialize_source(item) for item in service.get_search_sources(search_id)
+        ]
+        return {
+            "search": search_data,
+            "results": [_serialize_result(result) for result in results],
+        }
 
 
 @router.get("/{search_id}/report.csv")
 def download_search_report(search_id: str) -> StreamingResponse:
-    service = SearchService()
     try:
-        rows = service.build_report_rows(search_id)
+        with SearchService() as service:
+            rows = service.build_report_rows(search_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

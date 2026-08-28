@@ -113,7 +113,7 @@ def test_scenario_b_immediately_previous_installation_requires_migration(
     (previous / "diarios.db").touch()
     monkeypatch.setenv("WEBCASH_LEGACY_PATHS", str(previous))
 
-    installations = LegacyInstallationDiscovery(install_root, "0.4.2-beta").discover(None)
+    installations = LegacyInstallationDiscovery(install_root, "0.4.3-beta").discover(None)
 
     assert len(installations) == 1
     assert installations[0].classification == CompatibilityStatus.MIGRATION_REQUIRED
@@ -130,7 +130,7 @@ def test_scenario_c_very_old_installation_is_classified_as_outdated(
     (previous / ".env").write_text("DATABASE_URL=sqlite:///./diarios.db\n", encoding="utf-8")
     monkeypatch.setenv("WEBCASH_LEGACY_PATHS", str(previous))
 
-    installations = LegacyInstallationDiscovery(install_root, "0.4.2-beta").discover(None)
+    installations = LegacyInstallationDiscovery(install_root, "0.4.3-beta").discover(None)
 
     assert len(installations) == 1
     assert installations[0].classification == CompatibilityStatus.OUTDATED
@@ -246,7 +246,7 @@ def test_scenario_j_interrupted_update_is_revalidated_and_completed(install_root
     assert error is None
     assert updated.installation_id == manifest.installation_id
     assert updated.migration_state == "IDLE"
-    assert updated.application_version == "0.4.2-beta"
+    assert updated.application_version == "0.4.3-beta"
 
 
 def test_scenario_k_repeated_installer_execution_is_idempotent(install_root: Path) -> None:

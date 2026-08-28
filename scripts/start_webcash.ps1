@@ -1,8 +1,12 @@
-param(
+﻿param(
     [switch]$LauncherSelfTest
 )
 
 $ErrorActionPreference = "Stop"
+$utf8Encoding = New-Object System.Text.UTF8Encoding($false)
+[Console]::InputEncoding = $utf8Encoding
+[Console]::OutputEncoding = $utf8Encoding
+$OutputEncoding = $utf8Encoding
 
 if ($LauncherSelfTest) {
     Write-Output "WEBCASH_LAUNCHER_SELF_TEST_OK"
@@ -72,7 +76,7 @@ function Invoke-SystemPython {
 }
 
 Write-Host "==================================================" -ForegroundColor DarkCyan
-Write-Host "         WebCash 0.4.2 Beta" -ForegroundColor White
+Write-Host "         WebCash 0.4.3 Beta" -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor DarkCyan
 
 Write-Step "Verificando o Python instalado"

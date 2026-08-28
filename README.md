@@ -4,11 +4,25 @@ Aplicativo local em Python e FastAPI para pesquisar nomes em Diários Oficiais,
 identificar atos administrativos relevantes e preservar a evidência oficial de
 cada resultado.
 
-Versão atual: **0.4.2 Beta**. Não exige login, senha ou serviço de IA para
+Versão atual: **0.4.3 Beta**. Não exige login, senha ou serviço de IA para
 funcionar. A interface, o processamento e o banco SQLite permanecem na máquina
 do usuário.
 
-## O que mudou na versão 0.4.2 Beta
+## O que mudou na versão 0.4.3 Beta
+
+- corrigido o vazamento de conexões SQLite durante as atualizações de progresso;
+- todas as rotas de pesquisa, resultados, publicações e linha do tempo agora
+  liberam sua sessão de banco ao terminar, inclusive em respostas de erro;
+- o processamento em segundo plano também encerra seus recursos ao concluir ou
+  falhar;
+- o preflight executado pela API usa exatamente o mesmo banco configurado para
+  o restante do aplicativo;
+- teste de regressão simula 30 leituras consecutivas com um pool de apenas uma
+  conexão e confirma que ela é devolvida após cada resposta;
+- inicializador PowerShell força entrada e saída UTF-8 para evitar textos
+  embaralhados no terminal do Windows.
+
+### Diagnóstico e migração preservados da 0.4.2 Beta
 
 - preflight permanente executado antes da API e do Motor Central;
 - comando independente `python -m app doctor`, com relatório humano ou JSON;
@@ -347,10 +361,14 @@ Validação ao vivo dos dez novos escopos, sem alterar o banco local:
 python scripts/validate_new_sources.py
 ```
 
-Validação realizada para a release 0.4.2 Beta:
+Validação realizada para a release 0.4.3 Beta:
 
-- 166 testes automatizados aprovados, incluindo os cenários permanentes de atualização;
+- 168 testes automatizados aprovados, incluindo os cenários permanentes de atualização;
 - 1 teste de integração opcional ignorado na suíte padrão;
+- regressão de 30 leituras consecutivas com pool limitado a uma conexão, sem
+  vazamento e com devolução da conexão após cada resposta;
+- instância real da API iniciada sobre banco temporário migrado do zero;
+- 41 leituras reais do progresso retornaram HTTP 200, sem erro de pool;
 - os dezoito escopos lógicos exercitados em nove fontes físicas, usando períodos
   focados e históricos;
 - Palmas e Tocantins históricos concluídos com uma única consulta textual por fonte;
@@ -362,8 +380,8 @@ Validação realizada para a release 0.4.2 Beta:
 - Araguaína e Gurupi históricos recusados imediatamente como `INCOMPLETE_RANGE`,
   em vez de timeout ou falso zero;
 - pesquisa real pela interface acompanhada de 0% a 100%;
-- pesquisa ao vivo da v0.4.2 Beta em Palmas concluída em cerca de 4 segundos,
-  com 1 edição analisada e zero ocorrências para um nome artificial;
+- pesquisa ao vivo da v0.4.3 Beta em Palmas concluída com 1 edição analisada,
+  progresso em 100%, fonte `COMPLETED` e zero ocorrências para nome artificial;
 - inicializador Windows validado diretamente a partir do ZIP da release.
 
 Essa validação é local e não significa aprovação do GitHub Actions. O histórico
@@ -433,6 +451,7 @@ Mais detalhes:
 
 - `docs/ARCHITECTURE.md`;
 - `docs/ENVIRONMENT_PREFLIGHT.md`;
+- `docs/releases/v0.4.3-beta.md`;
 - `docs/releases/v0.4.2-beta.md`;
 - `docs/DYNAMIC_SEARCH_ENGINE_PLAN.md`;
 - `docs/SOURCE_AUDIT.md`;

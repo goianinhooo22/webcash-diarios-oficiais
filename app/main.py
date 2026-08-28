@@ -25,7 +25,7 @@ async def application_lifespan(_app: FastAPI):
     with RuntimeLock(state_directory):
         preflight = PreflightService(
             project_root=PROJECT_ROOT,
-            database_url=None,
+            database_url=settings.database_url,
             state_directory=state_directory,
         )
         report = preflight.run(apply_safe=True, check_port=False)

@@ -27,6 +27,12 @@ def test_create_search_returns_pending_and_schedules_existing_id(monkeypatch) ->
     )
 
     class FakeService:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return None
+
         def create_search(self, payload, run_processing=False):
             assert run_processing is False
             return search

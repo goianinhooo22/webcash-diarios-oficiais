@@ -23,10 +23,25 @@ from app.utils.names import normalize_name
 
 class SearchService:
     def __init__(self, repository: Any | None = None) -> None:
-        self._repository = repository or SearchRepository()
+        self._owns_repository = repository is None
+        self._repository = repository if repository is not None else SearchRepository()
         self._name_matching = NameMatchingService()
         self._classification = ClassificationService()
         self._pdf_parser = PDFParser()
+
+    def close(self) -> None:
+        """Release resources created by this service instance."""
+        if not self._owns_repository:
+            return
+        close_repository = getattr(self._repository, "close", None)
+        if callable(close_repository):
+            close_repository()
+
+    def __enter__(self) -> "SearchService":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self.close()
 
     def create_search(self, payload: Any, run_processing: bool = False) -> Any:
         names = [name.strip() for name in self._extract_names(payload) if str(name).strip()]

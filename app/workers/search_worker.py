@@ -8,9 +8,9 @@ logger = logging.getLogger(__name__)
 
 class SearchWorker:
     def run(self, search_id: str) -> None:
-        service = SearchService()
         try:
-            service.process_search(search_id)
+            with SearchService() as service:
+                service.process_search(search_id)
         except Exception:  # pragma: no cover - last-resort worker guard
             logger.exception("Background search %s failed", search_id)
 
