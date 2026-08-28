@@ -4,5 +4,9 @@ __pycache__/
 .env
 *.pyc
 *.db
+*.db-journal
+*.db-shm
+*.db-wal
 *.sqlite3
 data/
+.webcash/

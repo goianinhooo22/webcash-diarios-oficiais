@@ -4,11 +4,37 @@ Aplicativo local em Python e FastAPI para pesquisar nomes em Diários Oficiais,
 identificar atos administrativos relevantes e preservar a evidência oficial de
 cada resultado.
 
-Versão atual: **0.4.1 Beta**. Não exige login, senha ou serviço de IA para
+Versão atual: **0.4.2 Beta**. Não exige login, senha ou serviço de IA para
 funcionar. A interface, o processamento e o banco SQLite permanecem na máquina
 do usuário.
 
-## O que mudou na versão 0.4.1 Beta
+## O que mudou na versão 0.4.2 Beta
+
+- preflight permanente executado antes da API e do Motor Central;
+- comando independente `python -m app doctor`, com relatório humano ou JSON;
+- identificação de sistema, arquitetura, Python, ambiente virtual, dependências,
+  portas, processos, serviços, tarefas e containers;
+- descoberta e classificação de instalações anteriores;
+- preservação e adoção segura de `.env` e banco de uma instalação conhecida;
+- inspeção de integridade, schema e revisions antes de qualquer migration;
+- recovery point SQLite validado antes de migrar banco com dados;
+- manifesto persistente com versão, schema, configuração e último estado seguro;
+- bloqueio de downgrade, migration desconhecida, banco divergente e porta ocupada;
+- trava contra duas instâncias gravando simultaneamente;
+- validação das nove configurações de fonte antes de liberar as consultas;
+- 12 cenários obrigatórios de atualização e idempotência cobertos por testes.
+
+Nenhum fluxo automático apaga banco, substitui `.env`, encerra processos ou
+remove ambientes antigos. A correção automática é limitada a operações
+reversíveis e validadas.
+
+### Política de versões
+
+Mudanças grandes recebem uma nova versão Beta e uma seção de alterações neste
+README, além de notas próprias em `docs/releases/`. A linha atual evolui de
+`0.4.0` até `0.4.9`; somente depois de `0.4.9` o projeto avança para `0.5.0`.
+
+### Melhorias do Motor Central preservadas da 0.4.1 Beta
 
 - consulta exata interrompe variações de nome redundantes após encontrar candidatos;
 - falhas de descoberta também são compartilhadas entre Prefeitura e Previdência;
@@ -44,6 +70,10 @@ A versão mantém e aperfeiçoa a arquitetura introduzida na 0.4.0 Beta:
 
 Princípio da arquitetura: **código para comportamentos; configuração para
 diferenças entre fontes**.
+
+A inicialização agora também possui um preflight permanente: ele reconhece o
+ambiente e instalações anteriores, preserva `.env` e dados, verifica conflitos,
+cria recovery point antes de migrations e só então libera o Motor Central.
 
 ## Convênios disponíveis
 
@@ -160,6 +190,39 @@ persistidos:
 O schema continua administrado pelo Alembic. Os adapters anteriores não foram
 removidos e permanecem disponíveis para compatibilidade e comparação.
 
+## Atualização segura e diagnóstico do ambiente
+
+Antes de iniciar a API, o aplicativo executa esta sequência:
+
+```text
+Sistema e Python -> dependências -> instalação anterior -> conflitos
+  -> configuração -> banco e migrations -> revalidação -> API
+```
+
+Os itens são classificados como `COMPATIBLE`, `REUSABLE`,
+`MIGRATION_REQUIRED`, `OUTDATED`, `CONFLICT` ou `UNKNOWN`. O diagnóstico não
+encerra processos, não remove ambientes antigos e nunca apaga ou recria um banco
+existente. Para SQLite, qualquer migration sobre dados existentes exige um
+recovery point validado.
+
+O `.env` atual é preservado. Em uma pasta nova, uma configuração e um banco de
+instalação anterior conhecida podem ser copiados sem alterar a origem. O
+manifesto persistente registra o último estado validado, mas o sistema sempre
+confere novamente os arquivos e o banco reais.
+
+Diagnóstico independente e somente leitura:
+
+```powershell
+python -m app doctor
+python -m app doctor --json
+```
+
+O relatório identifica porta/processo, versão, Python, dependências,
+configuração, instalações anteriores, banco, schema, migrations, serviços,
+tarefas e containers disponíveis na plataforma. Consulte
+`docs/ENVIRONMENT_PREFLIGHT.md` para o fluxo completo e os locais de logs e
+backups.
+
 ## Formatos oficiais processados
 
 - APIs JSON com resultados e metadados estruturados;
@@ -235,10 +298,11 @@ Status de revisão aceitos:
 4. Aguarde a preparação automática na primeira execução.
 5. Use o aplicativo em `http://127.0.0.1:8000/`.
 
-O inicializador localiza o Python, cria `.venv`, instala as dependências, copia
-`.env.example` somente quando `.env` não existe, executa as migrations e inicia o
-servidor sem modo de recarga. Para encerrar, pressione `Ctrl+C` na janela do
-inicializador ou feche essa janela.
+O inicializador localiza o Python, cria ou atualiza `.venv`, instala as
+dependências e executa o preflight. Ele preserva a configuração existente,
+reutiliza dados compatíveis, cria backup quando necessário, aplica migrations
+conhecidas, valida o resultado e inicia o servidor sem modo de recarga. Para
+encerrar, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
 
 ## Ambiente de desenvolvimento
 
@@ -263,7 +327,8 @@ Copy-Item .env.example .env
 Prepare o banco e inicie a aplicação:
 
 ```powershell
-python scripts/init_db.py
+python -m app doctor
+python -m app preflight --apply-safe
 python scripts/manual_smoke_test.py
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
@@ -282,9 +347,9 @@ Validação ao vivo dos dez novos escopos, sem alterar o banco local:
 python scripts/validate_new_sources.py
 ```
 
-Validação realizada para a release 0.4.1 Beta:
+Validação realizada para a release 0.4.2 Beta:
 
-- 153 testes automatizados aprovados;
+- 166 testes automatizados aprovados, incluindo os cenários permanentes de atualização;
 - 1 teste de integração opcional ignorado na suíte padrão;
 - os dezoito escopos lógicos exercitados em nove fontes físicas, usando períodos
   focados e históricos;
@@ -297,6 +362,8 @@ Validação realizada para a release 0.4.1 Beta:
 - Araguaína e Gurupi históricos recusados imediatamente como `INCOMPLETE_RANGE`,
   em vez de timeout ou falso zero;
 - pesquisa real pela interface acompanhada de 0% a 100%;
+- pesquisa ao vivo da v0.4.2 Beta em Palmas concluída em cerca de 4 segundos,
+  com 1 edição analisada e zero ocorrências para um nome artificial;
 - inicializador Windows validado diretamente a partir do ZIP da release.
 
 Essa validação é local e não significa aprovação do GitHub Actions. O histórico
@@ -318,6 +385,7 @@ do CI possui ocorrência de `startup_failure` externa à suíte executada.
 app/
   adapters/          adapters existentes e registro dos escopos
   api/               rotas FastAPI
+  bootstrap/         preflight, conflitos, compatibilidade e migrations seguras
   core/              ambiente, segurança, TLS e exceções
   database/          modelos, sessão e repositórios
   parsers/           extração de HTML, PDF e texto
@@ -340,6 +408,16 @@ Arquivos centrais da nova arquitetura:
 - `app/services/candidate_discovery.py` — descoberta centralizada;
 - `app/services/search_service.py` — cache, classificação e persistência.
 
+Arquivos centrais da inicialização segura:
+
+- `app/bootstrap/preflight.py` — diagnóstico e revalidação central;
+- `app/bootstrap/system.py` — inspeção multiplataforma;
+- `app/bootstrap/conflicts.py` — scanner de conflitos;
+- `app/bootstrap/migration.py` — transições entre versões;
+- `app/bootstrap/database.py` — integridade, backup e Alembic;
+- `app/bootstrap/manifest.py` — estado persistente da instalação;
+- `app/__main__.py` — comandos `doctor` e `preflight`.
+
 ## Como adicionar uma nova fonte
 
 1. Identifique se o portal usa uma plataforma já suportada.
@@ -354,6 +432,8 @@ Arquivos centrais da nova arquitetura:
 Mais detalhes:
 
 - `docs/ARCHITECTURE.md`;
+- `docs/ENVIRONMENT_PREFLIGHT.md`;
+- `docs/releases/v0.4.2-beta.md`;
 - `docs/DYNAMIC_SEARCH_ENGINE_PLAN.md`;
 - `docs/SOURCE_AUDIT.md`;
 - `docs/releases/v0.4.1-beta.md`;

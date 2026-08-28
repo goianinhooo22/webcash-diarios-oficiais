@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title WebCash 0.4.1 Beta
+title WebCash 0.4.2 Beta
 pushd "%~dp0"
 
 set "POWERSHELL_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"

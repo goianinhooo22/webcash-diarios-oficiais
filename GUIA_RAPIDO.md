@@ -1,4 +1,4 @@
-# WebCash 0.4.1 Beta
+# WebCash 0.4.2 Beta
 
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
@@ -9,12 +9,25 @@ relevantes com data, página, trecho e link da publicação original.
 2. Certifique-se de que o computador possui Python 3 instalado.
 3. Dê dois cliques em `iniciar_webcash.bat`.
 4. Na primeira execução, aguarde o download automático das dependências.
-5. O aplicativo abrirá no navegador em `http://127.0.0.1:8000/`.
+5. O inicializador diagnosticará versões anteriores, configuração, banco e
+   conflitos antes de fazer qualquer migration.
+6. O aplicativo abrirá no navegador em `http://127.0.0.1:8000/`.
 
 Não é necessário login ou senha. O aplicativo e o banco de dados permanecem na
 máquina do usuário.
 
 Para encerrar, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
+
+Se a inicialização for bloqueada, nenhum banco será apagado. Na pasta extraída,
+execute para obter o motivo completo:
+
+```powershell
+.\.venv\Scripts\python.exe -m app doctor
+```
+
+O WebCash preserva o `.env` existente e cria um recovery point antes de migrar
+um banco SQLite com dados. Quando a mesma versão já está aberta, o inicializador
+apenas reutiliza a instância existente.
 
 ## Convênios incluídos nesta Beta
 

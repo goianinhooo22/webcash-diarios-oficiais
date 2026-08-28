@@ -14,10 +14,7 @@ $venvDirectory = Join-Path $projectRoot ".venv"
 $venvPython = Join-Path $venvDirectory "Scripts\python.exe"
 $requirementsFile = Join-Path $projectRoot "requirements.txt"
 $requirementsMarker = Join-Path $venvDirectory ".webcash-requirements.sha256"
-$environmentFile = Join-Path $projectRoot ".env"
-$environmentExample = Join-Path $projectRoot ".env.example"
 $appUrl = "http://127.0.0.1:8000/"
-$healthUrl = "http://127.0.0.1:8000/api/health"
 
 Set-Location -LiteralPath $projectRoot
 
@@ -75,19 +72,8 @@ function Invoke-SystemPython {
 }
 
 Write-Host "==================================================" -ForegroundColor DarkCyan
-Write-Host "         WebCash 0.4.1 Beta" -ForegroundColor White
+Write-Host "         WebCash 0.4.2 Beta" -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor DarkCyan
-
-try {
-    $existing = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 2
-    if ($existing.StatusCode -eq 200) {
-        Write-Step "O aplicativo já está em execução. Abrindo no navegador."
-        Start-Process $appUrl
-        exit 0
-    }
-} catch {
-    # Nenhuma instância local ativa; a inicialização continua normalmente.
-}
 
 Write-Step "Verificando o Python instalado"
 $systemPython = Get-SystemPython
@@ -138,13 +124,16 @@ if (-not $dependenciesAvailable) {
     Write-Step "As dependências já estão prontas"
 }
 
-Write-Step "Preparando o banco de dados local"
-if (-not (Test-Path -LiteralPath $environmentFile)) {
-    Copy-Item -LiteralPath $environmentExample -Destination $environmentFile
+Write-Step "Diagnosticando e preparando o ambiente com segurança"
+& $venvPython -m app preflight --apply-safe --port 8000
+$preflightExitCode = $LASTEXITCODE
+if ($preflightExitCode -eq 10) {
+    Write-Step "A mesma versão do aplicativo já está em execução. Abrindo no navegador."
+    Start-Process $appUrl
+    exit 0
 }
-& $venvPython (Join-Path $projectRoot "scripts\init_db.py")
-if ($LASTEXITCODE -ne 0) {
-    throw "Não foi possível preparar o banco de dados local."
+if ($preflightExitCode -ne 0) {
+    throw "O diagnóstico bloqueou a inicialização para proteger os dados. Execute '.\.venv\Scripts\python.exe -m app doctor' para ver os detalhes."
 }
 
 Write-Step "Iniciando o aplicativo"
