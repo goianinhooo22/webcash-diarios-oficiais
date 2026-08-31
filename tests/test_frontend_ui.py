@@ -32,11 +32,12 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/api/searches" in content
     assert "pollSearch" in content
     assert "Já existe uma pesquisa em andamento" in content
-    assert "WebCash 0.4.4 Beta" in content
+    assert "WebCash 0.4.5 Beta" in content
+    assert "0.4.4 Beta" not in content
 
 
-def test_application_is_identified_as_version_044() -> None:
-    assert app.version == "0.4.4-beta"
+def test_application_is_identified_as_version_045() -> None:
+    assert app.version == "0.4.5-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:
@@ -53,9 +54,11 @@ def test_windows_starter_prepares_dependencies_database_and_local_server() -> No
     assert "start_webcash.ps1" in batch_content
     assert "WindowsPowerShell\\v1.0\\powershell.exe" in batch_content
     assert "WEBCASH_LAUNCHER_SELF_TEST" in batch_content
+    assert "WEBCASH_PYTHON_BOOTSTRAP_SELF_TEST" in batch_content
     assert "pushd" in batch_content
     assert "popd" in batch_content
     assert "LauncherSelfTest" in powershell_content
+    assert "PythonBootstrapSelfTest" in powershell_content
     assert '"-m", "venv"' in powershell_content
     assert "pip install" in powershell_content
     assert "python.exe -m app doctor" in powershell_content

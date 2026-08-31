@@ -4,9 +4,29 @@ Aplicativo local em Python e FastAPI para pesquisar nomes em Diários Oficiais,
 identificar atos administrativos relevantes e preservar a evidência oficial de
 cada resultado.
 
-Versão atual: **0.4.4 Beta**. Não exige login, senha ou serviço de IA para
+Versão atual: **0.4.5 Beta**. Não exige login, senha ou serviço de IA para
 funcionar. A interface, o processamento e o banco SQLite permanecem na máquina
 do usuário.
+
+## O que mudou na versão 0.4.5 Beta
+
+- corrigido o pacote da 0.4.4 Beta que encerrava a inicialização quando o
+  computador ainda não possuía Python 3;
+- o inicializador agora procura instalações válidas pelo launcher do Python,
+  `PATH`, registro do Windows e pastas de instalação por usuário ou por máquina;
+- quando o Python não existe, o WebCash tenta instalá-lo automaticamente para o
+  usuário atual, sem exigir permissões de administrador;
+- a primeira opção usa o gerenciador oficial do Windows com instalação silenciosa
+  e validação de pacote habilitada;
+- se o gerenciador não estiver disponível, o instalador oficial de `python.org`
+  é baixado por HTTPS e só é executado após conferir o SHA-256 fixado e a
+  assinatura digital da Python Software Foundation;
+- depois da instalação, o Python é localizado novamente antes de criar o
+  ambiente isolado, baixar as dependências e executar o diagnóstico do WebCash;
+- nenhum instalador desabilita a validação de segurança, altera o `.env`, apaga
+  banco ou adiciona credenciais ao pacote;
+- o fluxo sem Python possui autoteste próprio e também é validado dentro do ZIP
+  final da versão.
 
 ## O que mudou na versão 0.4.4 Beta
 
@@ -387,9 +407,9 @@ Validação ao vivo dos dez novos escopos, sem alterar o banco local:
 python scripts/validate_new_sources.py
 ```
 
-Validação realizada para a release 0.4.4 Beta:
+Validação realizada para a release 0.4.5 Beta:
 
-- 183 testes automatizados aprovados, incluindo os cenários permanentes de atualização;
+- 185 testes automatizados aprovados, incluindo os cenários permanentes de atualização;
 - 1 teste de integração opcional ignorado na suíte padrão;
 - pesquisa mensal real em `PALMAS_PREV`, janeiro de 2026, concluída em 100%;
 - 2 edições oficiais analisadas e 4 aposentados extraídos, todos com categoria
@@ -413,7 +433,11 @@ Validação realizada para a release 0.4.4 Beta:
 - pesquisa real pela interface acompanhada de 0% a 100%;
 - pesquisa ao vivo da v0.4.3 Beta em Palmas concluída com 1 edição analisada,
   progresso em 100%, fonte `COMPLETED` e zero ocorrências para nome artificial;
-- inicializador Windows validado diretamente a partir do ZIP da release.
+- inicializador Windows validado diretamente a partir do ZIP da release;
+- cenário sem Python simulado confirmou a chamada da instalação automática, a
+  redescoberta do executável e a continuidade segura do fluxo;
+- download real do instalador oficial validado sem instalação: HTTPS, SHA-256 e
+  assinatura digital aprovados, com remoção do arquivo temporário ao terminar.
 
 Essa validação é local e não significa aprovação do GitHub Actions. O histórico
 do CI possui ocorrência de `startup_failure` externa à suíte executada.
@@ -483,6 +507,7 @@ Mais detalhes:
 
 - `docs/ARCHITECTURE.md`;
 - `docs/ENVIRONMENT_PREFLIGHT.md`;
+- `docs/releases/v0.4.5-beta.md`;
 - `docs/releases/v0.4.4-beta.md`;
 - `docs/releases/v0.4.3-beta.md`;
 - `docs/releases/v0.4.2-beta.md`;
