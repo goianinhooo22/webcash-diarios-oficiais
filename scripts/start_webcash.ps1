@@ -76,7 +76,7 @@ function Invoke-SystemPython {
 }
 
 Write-Host "==================================================" -ForegroundColor DarkCyan
-Write-Host "         WebCash 0.4.3 Beta" -ForegroundColor White
+Write-Host "         WebCash 0.4.4 Beta" -ForegroundColor White
 Write-Host "==================================================" -ForegroundColor DarkCyan
 
 Write-Step "Verificando o Python instalado"

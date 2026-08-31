@@ -8,6 +8,7 @@ from app.core.exceptions import SourceRangeTooLargeError
 
 _NAME_PARTICLES = {"DE", "DA", "DO", "DAS", "DOS", "E"}
 DEFAULT_LOCAL_FALLBACK_MAX_DAYS = 31
+RETIREMENT_QUERY_TERMS = ("APOSENTADORIA", "APOSENTAR", "APOSENTADO", "APOSENTADA")
 
 
 def build_name_query_variants(name: str) -> list[str]:
@@ -114,6 +115,73 @@ def discover_candidates(
             f"o limite síncrono de {local_fallback_max_days} dias"
         )
 
+    return discovered
+
+
+def discover_retirement_candidates(
+    adapter: Any,
+    start_date: datetime,
+    end_date: datetime,
+) -> list[dict[str, object]]:
+    """Find every retirement candidate for one calendar month in one source.
+
+    Text-capable portals are queried with the common retirement word forms and
+    their results are merged by edition. Portals without an authoritative text
+    index fall back to listing all editions in the month so the local parser can
+    inspect their official content.
+    """
+    inclusive_days = (end_date.date() - start_date.date()).days + 1
+    if inclusive_days < 1 or inclusive_days > 31:
+        raise ValueError("Monthly retirement searches must cover 1 to 31 days")
+
+    max_remote_range_days = getattr(adapter, "max_remote_range_days", None)
+    if max_remote_range_days is not None and inclusive_days > int(max_remote_range_days):
+        raise SourceRangeTooLargeError(
+            f"O mês de {inclusive_days} dias excede o limite de "
+            f"{int(max_remote_range_days)} dias desta fonte"
+        )
+
+    start_text = start_date.strftime("%d/%m/%Y")
+    end_text = end_date.strftime("%d/%m/%Y")
+    discovered: list[dict[str, object]] = []
+    seen: set[str] = set()
+    last_error: Exception | None = None
+
+    if not getattr(adapter, "local_fallback_only", False):
+        for query in RETIREMENT_QUERY_TERMS:
+            try:
+                _append_unique(
+                    discovered,
+                    seen,
+                    adapter.search_remote(query, start_text, end_text),
+                )
+            except Exception as exc:
+                last_error = exc
+                if not discovered:
+                    continue
+                break
+
+    if discovered:
+        return discovered
+
+    if getattr(adapter, "remote_search_authoritative", False):
+        if last_error is not None:
+            raise last_error
+        return []
+
+    try:
+        _append_unique(
+            discovered,
+            seen,
+            adapter.list_editions(start_text, end_text),
+        )
+    except Exception:
+        if last_error is not None:
+            raise last_error
+        raise
+
+    if not discovered and last_error is not None:
+        raise last_error
     return discovered
 
 

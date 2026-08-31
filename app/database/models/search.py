@@ -13,6 +13,7 @@ class Search(Base):
     end_date = Column(DateTime, nullable=True)
     created_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, nullable=True)
+    search_type = Column(String, default="NAMED_PERSON", nullable=False)
     status = Column(String, default="PENDING")
     total_sources = Column(Integer, default=0)
     total_editions = Column(Integer, default=0)

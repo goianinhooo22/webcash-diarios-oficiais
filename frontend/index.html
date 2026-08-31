@@ -271,6 +271,46 @@
         margin-bottom: 1.4rem;
       }
 
+      .search-mode-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.65rem;
+        margin-top: 0.65rem;
+      }
+
+      .search-mode-option {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.65rem;
+        border: 1px solid var(--slate-200);
+        border-radius: 12px;
+        background: var(--white);
+        padding: 0.85rem;
+        cursor: pointer;
+      }
+
+      .search-mode-option:has(input:checked) {
+        border-color: var(--blue-500);
+        background: #f5faff;
+      }
+
+      .search-mode-option input {
+        margin-top: 0.15rem;
+        accent-color: var(--blue-600);
+      }
+
+      .search-mode-option strong,
+      .search-mode-option small {
+        display: block;
+      }
+
+      .search-mode-option small {
+        margin-top: 0.2rem;
+        color: var(--slate-500);
+        font-size: 0.75rem;
+        font-weight: 500;
+      }
+
       .field-header {
         display: flex;
         align-items: center;
@@ -293,7 +333,9 @@
       }
 
       textarea,
-      input[type="date"] {
+      input[type="date"],
+      input[type="month"],
+      select {
         width: 100%;
         border: 1px solid var(--slate-300);
         border-radius: var(--radius-sm);
@@ -303,12 +345,16 @@
       }
 
       textarea:hover,
-      input[type="date"]:hover {
+      input[type="date"]:hover,
+      input[type="month"]:hover,
+      select:hover {
         border-color: #9dadbd;
       }
 
       textarea:focus,
-      input[type="date"]:focus {
+      input[type="date"]:focus,
+      input[type="month"]:focus,
+      select:focus {
         border-color: var(--blue-500);
         box-shadow: 0 0 0 4px rgba(22, 131, 235, 0.1);
         outline: none;
@@ -320,9 +366,34 @@
         padding: 0.85rem 0.95rem;
       }
 
-      input[type="date"] {
+      input[type="date"],
+      input[type="month"],
+      select {
         min-height: 46px;
         padding: 0.65rem 0.8rem;
+      }
+
+      .retirement-panel {
+        margin-bottom: 1.5rem;
+        border: 1px solid var(--blue-100);
+        border-radius: 14px;
+        background: #f8fbff;
+        padding: 1rem;
+      }
+
+      .retirement-panel[hidden] {
+        display: none;
+      }
+
+      .retirement-grid {
+        display: grid;
+        grid-template-columns: minmax(150px, 0.7fr) minmax(220px, 1.3fr);
+        gap: 0.85rem;
+      }
+
+      .retirement-panel .field-note {
+        display: block;
+        margin-top: 0.7rem;
       }
 
       .date-grid {
@@ -893,6 +964,8 @@
         }
 
         .date-grid,
+        .retirement-grid,
+        .search-mode-grid,
         .source-list,
         .history-list {
           grid-template-columns: 1fr;
@@ -933,7 +1006,7 @@
       <div class="topbar-inner">
         <div class="brand" aria-label="WebCash Diários Oficiais">
           <span class="brand-mark" aria-hidden="true">WC</span>
-          <span>WebCash <small>Diários Oficiais · 0.4.3 Beta</small></span>
+          <span>WebCash <small>Diários Oficiais · 0.4.4 Beta</small></span>
         </div>
         <div id="connection" class="connection" role="status">
           <span class="connection-dot" aria-hidden="true"></span>
@@ -963,7 +1036,27 @@
           </div>
 
           <form id="searchForm" novalidate>
-            <div class="field-group">
+            <fieldset>
+              <legend>O que deseja pesquisar?</legend>
+              <div class="search-mode-grid">
+                <label class="search-mode-option">
+                  <input type="radio" name="searchMode" value="NAMED_PERSON" checked />
+                  <span>
+                    <strong>Pesquisar pessoas</strong>
+                    <small>Procura nomes informados em um período livre.</small>
+                  </span>
+                </label>
+                <label class="search-mode-option">
+                  <input type="radio" name="searchMode" value="MONTHLY_RETIREMENT" />
+                  <span>
+                    <strong>Encontrar aposentados</strong>
+                    <small>Procura somente aposentadorias em um mês e convênio.</small>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            <div id="namesField" class="field-group">
               <div class="field-header">
                 <label for="names">Nomes completos</label>
                 <span id="nameCount" class="name-count">0 nomes</span>
@@ -979,7 +1072,7 @@
               <span class="field-note">Digite um nome por linha. Nomes repetidos serão ignorados.</span>
             </div>
 
-            <div class="field-group">
+            <div id="periodField" class="field-group">
               <div class="field-header">
                 <span id="periodLabel"><strong>Período da pesquisa</strong></span>
                 <span class="field-note">A busca inclui as duas datas</span>
@@ -996,7 +1089,7 @@
               </div>
             </div>
 
-            <fieldset>
+            <fieldset id="sourcesField">
               <legend>Onde pesquisar</legend>
               <div class="source-toolbar">
                 <span id="sourceHelp" class="field-note">Escolha um ou mais convênios</span>
@@ -1017,6 +1110,24 @@
                 <p id="plannedSourcesText">Carregando planejamento...</p>
               </details>
             </fieldset>
+
+            <div id="retirementSearchFields" class="retirement-panel" hidden>
+              <div class="retirement-grid">
+                <div>
+                  <label for="retirementMonth">Mês da pesquisa</label>
+                  <input id="retirementMonth" name="retirementMonth" type="month" />
+                </div>
+                <div>
+                  <label for="retirementSource">Convênio específico</label>
+                  <select id="retirementSource" name="retirementSource">
+                    <option value="">Carregando convênios...</option>
+                  </select>
+                </div>
+              </div>
+              <span class="field-note">
+                Esta opção analisa um único convênio durante o mês inteiro e retorna somente atos de aposentadoria identificados.
+              </span>
+            </div>
 
             <button id="submitButton" class="primary-button" type="submit">
               <span class="spinner" aria-hidden="true"></span>
@@ -1068,7 +1179,7 @@
 
     <footer>
       <div class="footer-inner">
-        <span>WebCash 0.4.3 Beta — Motor central de consultas</span>
+        <span>WebCash 0.4.4 Beta — Motor central de consultas</span>
         <span>Um resultado vazio não significa falha da fonte.</span>
       </div>
     </footer>
@@ -1088,6 +1199,13 @@
         connection: document.querySelector("#connection"),
         connectionText: document.querySelector("#connectionText"),
         searchForm: document.querySelector("#searchForm"),
+        searchModes: document.querySelectorAll('input[name="searchMode"]'),
+        namesField: document.querySelector("#namesField"),
+        periodField: document.querySelector("#periodField"),
+        sourcesField: document.querySelector("#sourcesField"),
+        retirementSearchFields: document.querySelector("#retirementSearchFields"),
+        retirementMonth: document.querySelector("#retirementMonth"),
+        retirementSource: document.querySelector("#retirementSource"),
         names: document.querySelector("#names"),
         nameCount: document.querySelector("#nameCount"),
         startDate: document.querySelector("#startDate"),
@@ -1185,6 +1303,10 @@
           .map((input) => input.value);
       }
 
+      function selectedSearchMode() {
+        return document.querySelector('input[name="searchMode"]:checked')?.value || "NAMED_PERSON";
+      }
+
       async function api(path, options = {}) {
         const response = await fetch(path, {
           ...options,
@@ -1212,6 +1334,7 @@
         };
         elements.startDate.value = toInputDate(start);
         elements.endDate.value = toInputDate(today);
+        elements.retirementMonth.value = toInputDate(today).slice(0, 7);
       }
 
       async function checkConnection() {
@@ -1231,6 +1354,12 @@
         const searchable = state.coverage.filter((source) => source.searchable_now);
         const planned = state.coverage.filter((source) => !source.searchable_now);
         elements.sourceList.replaceChildren();
+        elements.retirementSource.replaceChildren();
+
+        const retirementPlaceholder = document.createElement("option");
+        retirementPlaceholder.value = "";
+        retirementPlaceholder.textContent = "Selecione um convênio";
+        elements.retirementSource.append(retirementPlaceholder);
 
         if (!searchable.length) {
           const note = document.createElement("div");
@@ -1256,6 +1385,11 @@
           copy.append(title, type);
           label.append(input, copy);
           elements.sourceList.append(label);
+
+          const option = document.createElement("option");
+          option.value = source.code;
+          option.textContent = source.name;
+          elements.retirementSource.append(option);
         });
 
         const plannedNames = planned.map((source) => source.name);
@@ -1272,8 +1406,25 @@
           renderSources();
         } catch (error) {
           elements.sourceList.innerHTML = `<div class="empty-note">${escapeHtml(error.message)}</div>`;
+          elements.retirementSource.innerHTML = '<option value="">Não foi possível carregar os convênios</option>';
           elements.plannedSourcesText.textContent = "Não foi possível carregar o planejamento.";
         }
+      }
+
+      function updateSearchMode() {
+        const isRetirement = selectedSearchMode() === "MONTHLY_RETIREMENT";
+        elements.namesField.hidden = isRetirement;
+        elements.periodField.hidden = isRetirement;
+        elements.sourcesField.hidden = isRetirement;
+        elements.retirementSearchFields.hidden = !isRetirement;
+        elements.names.required = !isRetirement;
+        elements.startDate.required = !isRetirement;
+        elements.endDate.required = !isRetirement;
+        elements.retirementMonth.required = isRetirement;
+        elements.retirementSource.required = isRetirement;
+        elements.submitText.textContent = isRetirement
+          ? "Pesquisar aposentados no mês"
+          : "Pesquisar nos Diários Oficiais";
       }
 
       function updateToggleAllLabel() {
@@ -1292,11 +1443,14 @@
       }
 
       function setSubmitting(isSubmitting, progress = null) {
+        const defaultLabel = selectedSearchMode() === "MONTHLY_RETIREMENT"
+          ? "Pesquisar aposentados no mês"
+          : "Pesquisar nos Diários Oficiais";
         elements.submitButton.disabled = isSubmitting;
         elements.submitButton.classList.toggle("is-loading", isSubmitting);
         elements.submitText.textContent = isSubmitting
           ? (progress === null ? "Iniciando pesquisa..." : `Pesquisa em andamento · ${progress}%`)
-          : "Pesquisar nos Diários Oficiais";
+          : defaultLabel;
       }
 
       function renderProgress(search) {
@@ -1340,6 +1494,19 @@
       }
 
       function validateForm() {
+        if (selectedSearchMode() === "MONTHLY_RETIREMENT") {
+          if (!elements.retirementMonth.value) {
+            throw new Error("Informe o mês que será pesquisado.");
+          }
+          if (!elements.retirementSource.value) {
+            throw new Error("Selecione o convênio específico da pesquisa.");
+          }
+          return {
+            month: elements.retirementMonth.value,
+            source: elements.retirementSource.value,
+          };
+        }
+
         const names = parseNames();
         if (!names.length) throw new Error("Informe pelo menos um nome completo.");
         if (!elements.startDate.value || !elements.endDate.value) {
@@ -1351,7 +1518,15 @@
         if (!elements.unknownConvenio.checked && !selectedSources().length) {
           throw new Error("Escolha pelo menos um convênio ou marque que não sabe o convênio.");
         }
-        return names;
+        const unknown = elements.unknownConvenio.checked;
+        const payload = {
+          names,
+          start_date: elements.startDate.value,
+          end_date: elements.endDate.value,
+          unknown_convenio: unknown,
+        };
+        if (!unknown) payload.sources = selectedSources();
+        return payload;
       }
 
       async function submitSearch(event) {
@@ -1362,22 +1537,17 @@
         }
         setFormMessage("");
 
-        let names;
+        let payload;
         try {
-          names = validateForm();
+          payload = validateForm();
         } catch (error) {
           setFormMessage(error.message, true);
           return;
         }
 
-        const unknown = elements.unknownConvenio.checked;
-        const payload = {
-          names,
-          start_date: elements.startDate.value,
-          end_date: elements.endDate.value,
-          unknown_convenio: unknown,
-        };
-        if (!unknown) payload.sources = selectedSources();
+        const endpoint = selectedSearchMode() === "MONTHLY_RETIREMENT"
+          ? "/api/searches/retirements"
+          : "/api/searches";
 
         state.isSubmitting = true;
         setSubmitting(true, 0);
@@ -1388,7 +1558,7 @@
         elements.progressSources.textContent = "Aguardando o início das fontes.";
         setFormMessage("A pesquisa continuará em segundo plano. Não clique novamente.");
         try {
-          const search = await api("/api/searches", {
+          const search = await api(endpoint, {
             method: "POST",
             body: JSON.stringify(payload),
           });
@@ -1496,10 +1666,13 @@
         elements.resultsSection.hidden = false;
         elements.exportLink.href = `/api/searches/${encodeURIComponent(search.search_id)}/report.csv`;
         elements.exportLink.hidden = !terminal;
+        const retirementSearch = search.search_type === "MONTHLY_RETIREMENT";
         elements.resultsSubtitle.textContent = results.length
           ? `${results.length} ${results.length === 1 ? "ocorrência encontrada" : "ocorrências encontradas"}. Revise os itens antes de utilizar o relatório.`
           : (terminal
-            ? "Nenhuma ocorrência relevante foi localizada nas fontes concluídas."
+            ? (retirementSearch
+              ? "Nenhum ato de aposentadoria foi localizado no convênio e mês selecionados."
+              : "Nenhuma ocorrência relevante foi localizada nas fontes concluídas.")
             : "A pesquisa está em andamento. Os resultados aparecerão conforme o processamento avançar.");
         renderSummary(search, results);
         renderSourceAlerts(search);
@@ -1554,7 +1727,9 @@
         button.dataset.searchId = search.search_id;
 
         const title = document.createElement("strong");
-        title.textContent = `Pesquisa ${String(search.search_id || "").slice(-8)}`;
+        title.textContent = search.search_type === "MONTHLY_RETIREMENT"
+          ? `Aposentados · ${formatDate(search.start_date).slice(3)}`
+          : `Pesquisa ${String(search.search_id || "").slice(-8)}`;
         const meta = document.createElement("span");
         meta.className = "history-meta";
         const period = document.createElement("span");
@@ -1606,6 +1781,8 @@
         elements.nameCount.textContent = `${count} ${count === 1 ? "nome" : "nomes"}`;
       });
 
+      elements.searchModes.forEach((input) => input.addEventListener("change", updateSearchMode));
+
       elements.sourceList.addEventListener("change", updateToggleAllLabel);
       elements.unknownConvenio.addEventListener("change", updateUnknownState);
       elements.toggleAllSources.addEventListener("click", () => {
@@ -1640,6 +1817,7 @@
         setDefaultDates();
         await Promise.all([checkConnection(), loadCoverage(), loadHistory()]);
         updateUnknownState();
+        updateSearchMode();
         const requestedSearch = new URLSearchParams(window.location.search).get("search");
         if (requestedSearch) {
           state.isSubmitting = true;

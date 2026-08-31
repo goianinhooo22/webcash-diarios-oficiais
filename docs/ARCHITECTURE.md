@@ -14,7 +14,8 @@ API e interface, mas concentra o fluxo comum das fontes no Motor Central.
 
 ## Fluxo de alto nível
 
-1. O cliente cria a pesquisa via `POST /api/searches`.
+1. O cliente cria uma pesquisa nominal via `POST /api/searches` ou uma pesquisa
+   mensal de aposentados via `POST /api/searches/retirements`.
 2. `SearchService` persiste a pesquisa e agrupa os escopos pela fonte física.
 3. O registro resolve `DynamicSearchEngine` e a configuração validada da fonte.
 4. A estratégia pesquisa o portal e devolve candidatos normalizados.
@@ -22,6 +23,25 @@ API e interface, mas concentra o fluxo comum das fontes no Motor Central.
 6. Nome, categoria e escopo são confirmados antes de salvar o resultado.
 7. Edição, publicação, evidência e hash são persistidos pelo repositório.
 8. A API e a interface exibem progresso e falhas por fonte.
+
+## Pesquisa mensal de aposentados
+
+Esse modo é uma especialização pequena do mesmo Motor Central, não um segundo
+sistema de consulta:
+
+1. recebe um mês `YYYY-MM` e exatamente um convênio lógico;
+2. transforma o mês no intervalo completo, incluindo anos bissextos;
+3. consulta variações de aposentadoria no índice da fonte ou lista as edições
+   quando o portal exige inspeção local;
+4. reutiliza o carregamento de HTML/PDF, cache de edição, parser e hash;
+5. confirma que o trecho representa aposentadoria efetiva;
+6. rejeita menção genérica, indeferimento, revogação, cancelamento ou suspensão;
+7. extrai e normaliza o nome do aposentado do ato oficial;
+8. persiste apenas `RETIREMENT`, mantendo o convênio escolhido no resultado.
+
+O campo `search_type` diferencia `NAMED_PERSON` de `MONTHLY_RETIREMENT`. A
+migration preenche as pesquisas antigas como `NAMED_PERSON`, preservando o
+histórico existente.
 
 ```text
 Convênio lógico

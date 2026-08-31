@@ -20,6 +20,11 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert 'id="startDate"' in content
     assert 'id="endDate"' in content
     assert 'id="sourceList"' in content
+    assert 'value="MONTHLY_RETIREMENT"' in content
+    assert 'id="retirementMonth"' in content
+    assert 'id="retirementSource"' in content
+    assert "/api/searches/retirements" in content
+    assert "Selecione o convênio específico da pesquisa" in content
     assert 'id="resultsSection"' in content
     assert 'id="progressPanel"' in content
     assert 'id="searchProgress"' in content
@@ -27,11 +32,11 @@ def test_frontend_exposes_the_complete_search_flow() -> None:
     assert "/api/searches" in content
     assert "pollSearch" in content
     assert "Já existe uma pesquisa em andamento" in content
-    assert "WebCash 0.4.3 Beta" in content
+    assert "WebCash 0.4.4 Beta" in content
 
 
-def test_application_is_identified_as_version_043() -> None:
-    assert app.version == "0.4.3-beta"
+def test_application_is_identified_as_version_044() -> None:
+    assert app.version == "0.4.4-beta"
 
 
 def test_windows_starter_prepares_dependencies_database_and_local_server() -> None:

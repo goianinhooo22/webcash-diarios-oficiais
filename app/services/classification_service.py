@@ -401,6 +401,9 @@ class ClassificationService:
 
         return "UNKNOWN"
 
+    def is_retirement_act(self, text: str) -> bool:
+        return _is_retirement_act(_normalize_for_classification(text))
+
     def classify_relevant_leave_reason(self, text: str) -> str | None:
         return _relevant_leave_reason(_normalize_for_classification(text))
 
@@ -459,6 +462,8 @@ class ClassificationService:
         if any(term in normalized for term in ["A PEDIDO", "SOLICITADA", "SOLICITADO", "REQUERIDA", "REQUERIDO", "PEDIDO DE"]):
             return category, "REQUESTED"
         if any(term in normalized for term in ["CONCEDIDA", "CONCEDIDO", "DEFERIDA", "DEFERIDO"]):
+            return category, "GRANTED"
+        if category == "RETIREMENT" and _is_retirement_act(normalized):
             return category, "GRANTED"
         if any(term in normalized for term in ["INFORMACAO", "INFORMATIVO"]):
             return category, "INFORMATIONAL"

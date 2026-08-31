@@ -1,4 +1,4 @@
-# WebCash 0.4.3 Beta
+# WebCash 0.4.4 Beta
 
 Aplicativo local para pesquisar nomes em Diários Oficiais e apresentar ocorrências
 relevantes com data, página, trecho e link da publicação original.
@@ -15,6 +15,17 @@ relevantes com data, página, trecho e link da publicação original.
 
 Não é necessário login ou senha. O aplicativo e o banco de dados permanecem na
 máquina do usuário.
+
+## Encontrar aposentados de um mês
+
+1. Em **O que deseja pesquisar?**, marque **Encontrar aposentados**.
+2. Escolha o mês completo.
+3. Selecione um único convênio específico.
+4. Clique em **Pesquisar aposentados no mês**.
+5. Aguarde o progresso chegar a 100% e revise os atos encontrados.
+
+Esse modo retorna somente aposentadorias confirmadas no texto oficial. Ele não
+mistura outros convênios nem exige que você informe previamente os nomes.
 
 Para encerrar, pressione `Ctrl+C` na janela do inicializador ou feche essa janela.
 

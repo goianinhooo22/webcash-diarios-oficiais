@@ -4,11 +4,28 @@ Aplicativo local em Python e FastAPI para pesquisar nomes em Diários Oficiais,
 identificar atos administrativos relevantes e preservar a evidência oficial de
 cada resultado.
 
-Versão atual: **0.4.3 Beta**. Não exige login, senha ou serviço de IA para
+Versão atual: **0.4.4 Beta**. Não exige login, senha ou serviço de IA para
 funcionar. A interface, o processamento e o banco SQLite permanecem na máquina
 do usuário.
 
-## O que mudou na versão 0.4.3 Beta
+## O que mudou na versão 0.4.4 Beta
+
+- nova opção **Encontrar aposentados** na tela principal;
+- a pesquisa exige a seleção de exatamente um convênio e um mês de calendário;
+- o Motor Central consulta as formas usuais de aposentadoria no portal ou, nas
+  fontes sem índice textual confiável, analisa as edições do mês;
+- a confirmação é feita no conteúdo oficial em HTML ou PDF antes de salvar;
+- somente atos de aposentadoria efetiva são retornados: menções genéricas,
+  pedidos negados, revogações e cancelamentos são descartados;
+- os nomes são extraídos dos próprios atos, normalizados e ligados às evidências,
+  páginas, links e hashes já utilizados pelo sistema;
+- todos os dezoito convênios podem ser escolhidos individualmente, inclusive os
+  escopos de Prefeitura, sem misturar outro convênio na mesma execução;
+- a pesquisa por nomes e todos os adapters antigos continuam compatíveis;
+- nova migration preserva pesquisas anteriores e identifica o tipo de cada busca;
+- histórico, progresso, resultados e CSV reconhecem o novo tipo de pesquisa.
+
+### Correções preservadas da 0.4.3 Beta
 
 - corrigido o vazamento de conexões SQLite durante as atualizações de progresso;
 - todas as rotas de pesquisa, resultados, publicações e linha do tempo agora
@@ -132,6 +149,12 @@ Convênio selecionado
                 -> confirmação do nome e classificação
                   -> edição, resultado, evidência e hash
 ```
+
+No modo mensal de aposentados, o fluxo central recebe somente `mês + convênio`,
+descobre as publicações candidatas, extrai os nomes dos atos confirmados e grava
+apenas resultados da categoria `RETIREMENT`. A escolha lógica do convênio é
+mantida no resultado, mesmo quando Prefeitura e Previdência compartilham a mesma
+fonte física.
 
 ### `DynamicSearchEngine`
 
@@ -282,12 +305,15 @@ verificação segura de conexão com a fonte oficial.
 
 ## Interface e API
 
-A interface permite informar nomes, período e convênios, acompanhar a pesquisa,
-revisar ocorrências, abrir a publicação oficial e exportar relatório CSV.
+A interface permite escolher entre pesquisar nomes conhecidos ou encontrar todos
+os aposentados de um mês em um convênio específico. Nos dois modos é possível
+acompanhar o progresso, revisar ocorrências, abrir a publicação oficial e exportar
+relatório CSV.
 
 Principais endpoints:
 
 - `POST /api/searches`;
+- `POST /api/searches/retirements`;
 - `GET /api/searches`;
 - `GET /api/searches/{search_id}`;
 - `GET /api/searches/{search_id}/results`;
@@ -361,10 +387,15 @@ Validação ao vivo dos dez novos escopos, sem alterar o banco local:
 python scripts/validate_new_sources.py
 ```
 
-Validação realizada para a release 0.4.3 Beta:
+Validação realizada para a release 0.4.4 Beta:
 
-- 168 testes automatizados aprovados, incluindo os cenários permanentes de atualização;
+- 183 testes automatizados aprovados, incluindo os cenários permanentes de atualização;
 - 1 teste de integração opcional ignorado na suíte padrão;
+- pesquisa mensal real em `PALMAS_PREV`, janeiro de 2026, concluída em 100%;
+- 2 edições oficiais analisadas e 4 aposentados extraídos, todos com categoria
+  `RETIREMENT`, página, trecho, link e evidência;
+- fluxo visual validado desde a seleção de um único convênio até a exibição dos
+  quatro resultados, com progresso intermediário e sem repetição da pesquisa;
 - regressão de 30 leituras consecutivas com pool limitado a uma conexão, sem
   vazamento e com devolução da conexão após cada resposta;
 - instância real da API iniciada sobre banco temporário migrado do zero;
@@ -424,6 +455,7 @@ Arquivos centrais da nova arquitetura:
 - `app/search_engine/portals.py` — comportamentos reutilizáveis de plataforma;
 - `app/adapters/registry.py` — fontes físicas e escopos lógicos;
 - `app/services/candidate_discovery.py` — descoberta centralizada;
+- `app/services/retirement_act_extractor.py` — extração conservadora de aposentados;
 - `app/services/search_service.py` — cache, classificação e persistência.
 
 Arquivos centrais da inicialização segura:
@@ -451,6 +483,7 @@ Mais detalhes:
 
 - `docs/ARCHITECTURE.md`;
 - `docs/ENVIRONMENT_PREFLIGHT.md`;
+- `docs/releases/v0.4.4-beta.md`;
 - `docs/releases/v0.4.3-beta.md`;
 - `docs/releases/v0.4.2-beta.md`;
 - `docs/DYNAMIC_SEARCH_ENGINE_PLAN.md`;

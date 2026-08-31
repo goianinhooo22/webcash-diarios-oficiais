@@ -33,6 +33,7 @@ SOURCE_CONFIG_COLUMNS = {
     "download_base_url", "request_config", "parser_config", "normalization_config",
     "last_validation_status", "last_validation_error", "last_validated_at",
 }
+SEARCH_TYPE_COLUMNS = {"search_type"}
 
 
 class MigrationBlockedError(RuntimeError):
@@ -339,6 +340,7 @@ class DatabaseManager:
             self._baseline_compatible(columns)
             and SEARCH_SOURCE_STATUS_COLUMNS <= columns.get("search_sources", set())
             and SOURCE_CONFIG_COLUMNS <= columns.get("source_configs", set())
+            and SEARCH_TYPE_COLUMNS <= columns.get("searches", set())
         )
 
     def _infer_legacy_revision(self, columns: dict[str, set[str]]) -> str | None:
@@ -346,6 +348,9 @@ class DatabaseManager:
             return None
         search_status_ready = SEARCH_SOURCE_STATUS_COLUMNS <= columns.get("search_sources", set())
         source_config_ready = SOURCE_CONFIG_COLUMNS <= columns.get("source_configs", set())
+        search_type_ready = SEARCH_TYPE_COLUMNS <= columns.get("searches", set())
+        if source_config_ready and search_status_ready and search_type_ready:
+            return "004_monthly_retirement_search"
         if source_config_ready and search_status_ready:
             return "003_source_configs"
         if "source_configs" in columns and not source_config_ready:

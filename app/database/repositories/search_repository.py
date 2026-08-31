@@ -131,7 +131,15 @@ class SearchRepository:
             self._session.flush()
         return publication
 
-    def create_search(self, names: list[str], start_date: datetime, end_date: datetime, source_codes: list[str]) -> Search:
+    def create_search(
+        self,
+        names: list[str],
+        start_date: datetime,
+        end_date: datetime,
+        source_codes: list[str],
+        *,
+        search_type: str = "NAMED_PERSON",
+    ) -> Search:
         search_id = f"search-{uuid4().hex}"
         search = Search(
             id=search_id,
@@ -139,6 +147,7 @@ class SearchRepository:
             end_date=end_date,
             created_at=datetime.now(),
             updated_at=datetime.now(),
+            search_type=search_type,
             status="PENDING",
             total_sources=len(source_codes),
             total_editions=0,
@@ -170,6 +179,34 @@ class SearchRepository:
 
         self._session.commit()
         return search
+
+    def ensure_search_person(self, search_id: str, name: str) -> SearchPerson:
+        clean_name = " ".join(str(name or "").split()).strip()
+        normalized_name = normalize_name(clean_name)
+        if not normalized_name:
+            raise ValueError("Discovered retirement must have a person name")
+
+        existing = (
+            self._session.query(SearchPerson)
+            .filter(
+                SearchPerson.search_id == search_id,
+                SearchPerson.normalized_name == normalized_name,
+            )
+            .one_or_none()
+        )
+        if existing is not None:
+            return existing
+
+        digest = hashlib.sha256(normalized_name.encode("utf-8")).hexdigest()[:20]
+        person = SearchPerson(
+            id=f"{search_id}-person-{digest}",
+            search_id=search_id,
+            name=clean_name,
+            normalized_name=normalized_name,
+        )
+        self._session.add(person)
+        self._session.flush()
+        return person
 
     def list_searches(self) -> list[Search]:
         return self._session.query(Search).order_by(Search.created_at.desc()).all()

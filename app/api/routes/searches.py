@@ -35,9 +35,15 @@ class SearchCreateRequest(BaseModel):
         return []
 
 
+class MonthlyRetirementSearchRequest(BaseModel):
+    month: str
+    source: str
+
+
 def _serialize_search(search: object) -> dict[str, object]:
     return {
         "search_id": getattr(search, "id", None),
+        "search_type": getattr(search, "search_type", "NAMED_PERSON"),
         "status": getattr(search, "status", None),
         "start_date": getattr(search, "start_date", None),
         "end_date": getattr(search, "end_date", None),
@@ -188,6 +194,33 @@ def create_search(payload: SearchCreateRequest, background_tasks: BackgroundTask
         "Pesquisa registrada e iniciada nos convênios implementados e habilitados."
         if payload.unknown_convenio
         else "Pesquisa registrada e iniciada com as fontes habilitadas."
+    )
+    background_tasks.add_task(run_search, search_id)
+    return data
+
+
+@router.post("/retirements", status_code=202)
+def create_monthly_retirement_search(
+    payload: MonthlyRetirementSearchRequest,
+    background_tasks: BackgroundTasks,
+) -> dict[str, object]:
+    try:
+        with SearchService() as service:
+            search = service.create_monthly_retirement_search(
+                month=payload.month,
+                source_code=payload.source,
+                run_processing=False,
+            )
+            search_id = str(search.id)
+            data = _serialize_search(search)
+            data["sources"] = [
+                _serialize_source(item) for item in service.get_search_sources(search_id)
+            ]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    data["message"] = (
+        "Pesquisa mensal de aposentados registrada e iniciada no convênio selecionado."
     )
     background_tasks.add_task(run_search, search_id)
     return data

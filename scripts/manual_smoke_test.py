@@ -29,6 +29,7 @@ REQUIRED_TABLES = {
 REQUIRED_PATHS = {
     "/api/health",
     "/api/searches",
+    "/api/searches/retirements",
     "/api/searches/{search_id}",
     "/api/searches/{search_id}/results",
     "/api/results/{result_id}",

@@ -1,3 +1,4 @@
+from calendar import monthrange
 from datetime import date, datetime
 import hashlib
 from typing import Any
@@ -14,20 +15,25 @@ from app.adapters.registry import (
 from app.core.exceptions import SourceRangeTooLargeError, SourceStructureChangedError
 from app.database.repositories.search_repository import SearchRepository
 from app.parsers.pdf_parser import PDFParser
-from app.services.candidate_discovery import discover_candidates
+from app.services.candidate_discovery import discover_candidates, discover_retirement_candidates
 from app.services.classification_service import ClassificationService
 from app.services.found_name_extractor import extract_found_name
 from app.services.name_matching_service import NameMatchingService
+from app.services.retirement_act_extractor import RetirementActExtractor
 from app.utils.names import normalize_name
 
 
 class SearchService:
+    NAMED_PERSON_SEARCH = "NAMED_PERSON"
+    MONTHLY_RETIREMENT_SEARCH = "MONTHLY_RETIREMENT"
+
     def __init__(self, repository: Any | None = None) -> None:
         self._owns_repository = repository is None
         self._repository = repository if repository is not None else SearchRepository()
         self._name_matching = NameMatchingService()
         self._classification = ClassificationService()
         self._pdf_parser = PDFParser()
+        self._retirement_extractor = RetirementActExtractor(self._classification)
 
     def close(self) -> None:
         """Release resources created by this service instance."""
@@ -76,11 +82,44 @@ class SearchService:
             start_date=start_date,
             end_date=end_date,
             source_codes=sources,
+            search_type=self.NAMED_PERSON_SEARCH,
         )
 
         if run_processing:
             self._execute_search(search, names, sources, start_date, end_date)
 
+        return self._repository.get_search(search.id)
+
+    def create_monthly_retirement_search(
+        self,
+        month: str,
+        source_code: str,
+        *,
+        run_processing: bool = False,
+    ) -> Any:
+        start_date, end_date = self._parse_month(month)
+        source_code = str(source_code or "").strip()
+        if source_code not in get_enabled_adapter_codes():
+            raise ValueError(f"Invalid source: {source_code}")
+
+        self._repository.ensure_source(get_scope_info(source_code))
+        adapter = get_adapter(source_code)
+        self._repository.ensure_source(adapter.get_source_info())
+        search = self._repository.create_search(
+            names=[],
+            start_date=start_date,
+            end_date=end_date,
+            source_codes=[source_code],
+            search_type=self.MONTHLY_RETIREMENT_SEARCH,
+        )
+
+        if run_processing:
+            self._execute_monthly_retirement_search(
+                search,
+                [source_code],
+                start_date,
+                end_date,
+            )
         return self._repository.get_search(search.id)
 
     def list_searches(self) -> list[Any]:
@@ -98,10 +137,20 @@ class SearchService:
         if search is None:
             raise ValueError(f"Search {search_id} not found")
 
-        names = [str(person.name) for person in self._repository.list_search_people(search_id)]
         sources = [str(item.source_id) for item in self._repository.get_search_sources(search_id)]
         try:
-            self._execute_search(search, names, sources, search.start_date, search.end_date)
+            if str(getattr(search, "search_type", self.NAMED_PERSON_SEARCH)) == self.MONTHLY_RETIREMENT_SEARCH:
+                self._execute_monthly_retirement_search(
+                    search,
+                    sources,
+                    search.start_date,
+                    search.end_date,
+                )
+            else:
+                names = [
+                    str(person.name) for person in self._repository.list_search_people(search_id)
+                ]
+                self._execute_search(search, names, sources, search.start_date, search.end_date)
         except Exception as exc:
             self._repository.update_search(search_id, status="FAILED")
             for source in self._repository.get_search_sources(search_id):
@@ -378,6 +427,101 @@ class SearchService:
             progress_percentage=100,
         )
 
+    def _execute_monthly_retirement_search(
+        self,
+        search: Any,
+        sources: list[str],
+        start_date: datetime,
+        end_date: datetime,
+    ) -> None:
+        if len(sources) != 1:
+            raise ValueError("Monthly retirement search requires exactly one source")
+
+        source_code = sources[0]
+        physical_source_id = get_physical_source_id(source_code)
+        adapter = get_adapter(source_code)
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]] = {}
+        edition_keys: set[str] = set()
+        total_results = 0
+        processed_candidates = 0
+        failed_candidates = 0
+        discovery_completed = False
+        last_error_type: str | None = None
+        last_error_message: str | None = None
+
+        self._repository.update_search(search.id, status="RUNNING", progress_percentage=0)
+        self._repository.update_search_source(search.id, source_code, status="RUNNING")
+
+        try:
+            raw_results = discover_retirement_candidates(adapter, start_date, end_date)
+            discovery_completed = True
+            warning_loader = getattr(adapter, "get_discovery_warning", None)
+            discovery_warning = (
+                str(warning_loader() or "").strip() or None
+                if callable(warning_loader)
+                else None
+            )
+            if discovery_warning:
+                last_error_type = "INCOMPLETE_RANGE"
+                last_error_message = discovery_warning
+
+            preloader = getattr(adapter, "preload_candidate_texts", None)
+            if callable(preloader):
+                preloader(raw_results)
+
+            total_candidates = max(1, len(raw_results))
+            for index, raw_result in enumerate(raw_results, start=1):
+                external_id = str(raw_result.get("edition_id") or "")
+                if external_id:
+                    edition_keys.add(f"{physical_source_id}:{external_id}")
+                try:
+                    total_results += self._process_retirement_candidate(
+                        search_id=search.id,
+                        source_code=source_code,
+                        adapter=adapter,
+                        raw_result=raw_result,
+                        edition_cache=edition_cache,
+                    )
+                    processed_candidates += 1
+                except Exception as exc:
+                    failed_candidates += 1
+                    last_error_type = self._classify_error(exc)
+                    last_error_message = str(exc)
+
+                self._repository.update_search(
+                    search.id,
+                    status="RUNNING",
+                    total_editions=len(edition_keys),
+                    total_results=total_results,
+                    progress_percentage=min(95, max(1, int((index / total_candidates) * 95))),
+                )
+        except Exception as exc:
+            last_error_type = self._classify_error(exc)
+            last_error_message = str(exc)
+            failed_candidates += 1
+
+        if failed_candidates == 0 and not last_error_type:
+            source_status = "COMPLETED"
+        elif discovery_completed or processed_candidates > 0:
+            source_status = "PARTIAL"
+        else:
+            source_status = "FAILED"
+
+        self._repository.update_search_source(
+            search.id,
+            source_code,
+            status=source_status,
+            error_type=last_error_type,
+            error_message=last_error_message,
+        )
+        self._repository.update_search(
+            search.id,
+            status=source_status if source_status != "COMPLETED" else "COMPLETED",
+            total_editions=len(edition_keys),
+            total_results=total_results,
+            progress_percentage=100,
+        )
+
     def _process_candidate(
         self,
         *,
@@ -388,41 +532,12 @@ class SearchService:
         raw_result: dict[str, object],
         edition_cache: dict[str, tuple[list[dict[str, object]], str]],
     ) -> int:
-        content_text = str(raw_result.get("content_text") or "").strip()
-        if not content_text:
-            loader = getattr(adapter, "load_candidate_text", None)
-            if callable(loader):
-                content_text = str(loader(raw_result) or "").strip()
-
-        metadata = adapter.normalize_metadata(raw_result)
-        external_edition_id = metadata.get("edition_id")
-        if not external_edition_id:
-            raise SourceStructureChangedError("Resultado sem identificador de edição")
-
-        physical_source_id = get_physical_source_id(source_code)
-        self._repository.ensure_source(adapter.get_source_info())
-        edition = self._repository.ensure_edition(physical_source_id, metadata)
-
-        cache_key = edition.id
-        if cache_key not in edition_cache:
-            if content_text:
-                content_bytes = content_text.encode("utf-8")
-                pages = [
-                    {
-                        "page": str(raw_result.get("content_page") or "HTML"),
-                        "text": content_text,
-                    }
-                ]
-                file_hash = hashlib.sha256(content_bytes).hexdigest()
-            else:
-                pdf_bytes = adapter.download_edition(str(external_edition_id))
-                pages = self._pdf_parser.extract_pages(pdf_bytes)
-                file_hash = hashlib.sha256(pdf_bytes).hexdigest()
-            if not any(str(page.get("text") or "").strip() for page in pages):
-                raise ValueError("OCR_REQUIRED")
-            edition_cache[cache_key] = (pages, file_hash)
-
-        pages, file_hash = edition_cache[cache_key]
+        metadata, edition, pages, file_hash = self._load_candidate_pages(
+            source_code=source_code,
+            adapter=adapter,
+            raw_result=raw_result,
+            edition_cache=edition_cache,
+        )
         saved_count = 0
         normalized_person = normalize_name(person_name)
 
@@ -487,6 +602,109 @@ class SearchService:
 
         return saved_count
 
+    def _process_retirement_candidate(
+        self,
+        *,
+        search_id: str,
+        source_code: str,
+        adapter: Any,
+        raw_result: dict[str, object],
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]],
+    ) -> int:
+        metadata, edition, pages, file_hash = self._load_candidate_pages(
+            source_code=source_code,
+            adapter=adapter,
+            raw_result=raw_result,
+            edition_cache=edition_cache,
+        )
+        saved_count = 0
+        for page in pages:
+            page_number = str(page.get("page") or "")
+            source_url = str(metadata.get("file_url") or metadata.get("original_url") or "")
+            for act in self._retirement_extractor.extract(str(page.get("text") or "")):
+                self._repository.ensure_search_person(search_id, act.name)
+                publication = self._repository.ensure_publication(
+                    edition_id=edition.id,
+                    page=page_number,
+                    excerpt=act.excerpt,
+                    original_url=source_url,
+                    category="RETIREMENT",
+                )
+                result = self._repository.save_result(
+                    search_id=search_id,
+                    person_name=act.name,
+                    source_code=source_code,
+                    original_name=act.name,
+                    found_name=act.name,
+                    normalized_found_name=normalize_name(act.name),
+                    match_type="EXACT",
+                    similarity=1.0,
+                    category="RETIREMENT",
+                    act_effect=act.act_effect,
+                    publication_date=metadata.get("publication_date"),
+                    page=page_number,
+                    excerpt=act.excerpt,
+                    original_url=source_url,
+                    edition_id=edition.id,
+                    publication_id=publication.id,
+                )
+                self._repository.save_evidence(
+                    result_id=result.id,
+                    edition=str(metadata.get("edition_number") or ""),
+                    source=source_code,
+                    page=page_number,
+                    excerpt=act.excerpt,
+                    original_url=source_url,
+                    file_hash=file_hash,
+                )
+                saved_count += 1
+        return saved_count
+
+    def _load_candidate_pages(
+        self,
+        *,
+        source_code: str,
+        adapter: Any,
+        raw_result: dict[str, object],
+        edition_cache: dict[str, tuple[list[dict[str, object]], str]],
+    ) -> tuple[dict[str, object], Any, list[dict[str, object]], str]:
+        content_text = str(raw_result.get("content_text") or "").strip()
+        if not content_text:
+            loader = getattr(adapter, "load_candidate_text", None)
+            if callable(loader):
+                content_text = str(loader(raw_result) or "").strip()
+
+        metadata = adapter.normalize_metadata(raw_result)
+        external_edition_id = metadata.get("edition_id")
+        if not external_edition_id:
+            raise SourceStructureChangedError("Resultado sem identificador de edição")
+
+        physical_source_id = get_physical_source_id(source_code)
+        self._repository.ensure_source(adapter.get_source_info())
+        edition = self._repository.ensure_edition(physical_source_id, metadata)
+
+        cache_key = edition.id
+        if cache_key not in edition_cache:
+            if content_text:
+                content_bytes = content_text.encode("utf-8")
+                pages = [
+                    {
+                        "page": str(raw_result.get("content_page") or "HTML"),
+                        "text": content_text,
+                    }
+                ]
+                file_hash = hashlib.sha256(content_bytes).hexdigest()
+            else:
+                pdf_bytes = adapter.download_edition(str(external_edition_id))
+                pages = self._pdf_parser.extract_pages(pdf_bytes)
+                file_hash = hashlib.sha256(pdf_bytes).hexdigest()
+            if not any(str(page.get("text") or "").strip() for page in pages):
+                raise ValueError("OCR_REQUIRED")
+            edition_cache[cache_key] = (pages, file_hash)
+
+        pages, file_hash = edition_cache[cache_key]
+        return metadata, edition, pages, file_hash
+
     @staticmethod
     def _find_excerpt(page_text: str, normalized_person: str) -> str | None:
         lines = [" ".join(line.split()) for line in page_text.splitlines() if line.strip()]
@@ -525,3 +743,12 @@ class SearchService:
         if isinstance(value, str):
             return datetime.fromisoformat(value)
         raise ValueError("Invalid date value")
+
+    @staticmethod
+    def _parse_month(value: str) -> tuple[datetime, datetime]:
+        try:
+            start = datetime.strptime(str(value or ""), "%Y-%m")
+        except ValueError as exc:
+            raise ValueError("month must use YYYY-MM") from exc
+        end = datetime(start.year, start.month, monthrange(start.year, start.month)[1])
+        return start, end

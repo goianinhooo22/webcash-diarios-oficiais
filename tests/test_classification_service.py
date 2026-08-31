@@ -26,6 +26,7 @@ def test_spaced_retirement_verb_from_official_gazette_is_recognized() -> None:
     service = ClassificationService()
     text = "resolve A P O S E N T A R MARIA DA SILVA no cargo efetivo"
     assert service.classify(text) == "RETIREMENT"
+    assert service.classify_with_effect(text) == ("RETIREMENT", "GRANTED")
 
 
 def test_retirement_word_inside_stay_bonus_is_not_retirement_act() -> None:
